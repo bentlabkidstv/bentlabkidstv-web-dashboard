@@ -1,9 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: {
+    proxyClientMaxBodySize: "500mb",
+  },
   async rewrites() {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-    if (!apiUrl) return [];
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "https://bentlabkids-api-bxzh.onrender.com";
     return [
       {
         source: "/api/:path*",

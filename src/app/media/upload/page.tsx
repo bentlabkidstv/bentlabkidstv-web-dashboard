@@ -60,7 +60,7 @@ async function uploadFileWithProgress(
 ) {
   const xhr = new XMLHttpRequest();
   
-  const fallbackApiUrl = process.env.NEXT_PUBLIC_API_URL || "";
+  const fallbackApiUrl = process.env.NEXT_PUBLIC_API_URL || "https://bentlabkids-api-bxzh.onrender.com";
   const url = typeof window !== "undefined" && window.location.origin
     ? `${window.location.origin}/api/v1/admin/upload`
     : `${fallbackApiUrl}/api/v1/admin/upload`;

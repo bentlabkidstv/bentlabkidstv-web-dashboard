@@ -21,6 +21,10 @@ import {
   Headphones,
   LogOut,
   X,
+  UserCheck,
+  MessageSquare,
+  Bell,
+  Baby,
 } from "lucide-react";
 import { signOut } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -49,7 +53,7 @@ const NAV_SECTIONS: NavSection[] = [
     label: "MAIN",
     items: [
       { label: "Home",  href: "/dashboard", icon: LayoutDashboard, permissions: [] },
-      { label: "Media", href: "/media",     icon: Tv,              permissions: ["MANAGE_CONTENT", "MANAGE_PRODUCTS"] },
+      { label: "Media", href: "/media",     icon: Tv,              permissions: ["MANAGE_CONTENT"] },
     ],
   },
   {
@@ -61,6 +65,7 @@ const NAV_SECTIONS: NavSection[] = [
       { label: "Videos",             href: "/videos",        icon: Video,      permissions: ["MANAGE_CONTENT"] },
     ],
   },
+  /* SHOP / STORE FEATURE TEMPORARILY DISABLED FOR FUTURE UPDATES
   {
     label: "STORE",
     items: [
@@ -70,13 +75,26 @@ const NAV_SECTIONS: NavSection[] = [
       { label: "Customers",          href: "/customers",          icon: Users,         permissions: ["MANAGE_USERS", "MANAGE_PRODUCTS"] },
     ],
   },
+  */
+  {
+    label: "PARENT",
+    items: [
+      { label: "Parents",           href: "/admin/parents",           icon: UserCheck,     permissions: [] },
+      { label: "Benti Circle",      href: "/admin/benti-circle",      icon: MessageSquare, permissions: [] },
+      { label: "Circle Categories", href: "/admin/circle-categories", icon: Tag,           permissions: [] },
+      { label: "Benti Updates",     href: "/admin/benti-updates",     icon: Bell,          permissions: [] },
+      { label: "Child Profiles",    href: "/admin/child-profiles",    icon: Baby,          permissions: [] },
+    ],
+  },
   {
     label: "SYSTEM",
     items: [
+      /* SETTINGS FEATURE TEMPORARILY DISABLED FOR FUTURE UPDATES
       { label: "Settings",          href: "/settings",          icon: Settings,    permissions: ["MANAGE_SYSTEM"] },
+      */
       { label: "Admin Management",  href: "/admin-management",  icon: ShieldCheck, permissions: ["MANAGE_ADMINS"] },
       { label: "App Users",         href: "/app-users",         icon: UserCog,     permissions: ["MANAGE_USERS", "MANAGE_SYSTEM"] },
-      { label: "Support",           href: "/support",           icon: Headphones,  permissions: ["MANAGE_SYSTEM", "MANAGE_ADMINS", "MANAGE_PRODUCTS"] },
+      { label: "Support",           href: "/support",           icon: Headphones,  permissions: ["MANAGE_SYSTEM", "MANAGE_ADMINS"] },
     ],
   },
 ];
