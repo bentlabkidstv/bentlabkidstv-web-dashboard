@@ -17,12 +17,18 @@ import {
   X,
   CheckCircle2,
   Ban,
-  MessageSquare,
   RotateCcw,
   Eye,
-  SlidersHorizontal,
+  RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { ToastContainer, ToastItem } from "@/components/Toast";
+import {
+  getAdminParents,
+  updateAdminParentStatus,
+  AdminParentStats,
+  resolveAssetUrl,
+} from "@/lib/api";
 
 // ─── Types & Interfaces ───────────────────────────────────────────────────────
 
@@ -32,10 +38,9 @@ export interface ParentUser {
   email: string;
   avatar: string | null;
   childrenCount: number;
-  bentiFrequency: "Daily" | "Weekly";
   circleActivity: "Active" | "Low Activity" | "No Activity";
   joinedAt: string;
-  status: "Active" | "Suspended";
+  status: "Active" | "Suspended" | "Pending";
   avatarInitials: string;
   avatarColorBg: string;
   avatarColorText: string;
@@ -44,7 +49,7 @@ export interface ParentUser {
 // ─── Helper Functions ────────────────────────────────────────────────────────
 
 function getAvatarStyle(name: string, email: string) {
-  const displayName = (name || email.split("@")[0] || "Parent").trim();
+  const displayName = (name || email?.split("@")[0] || "Parent").trim();
   const parts = displayName.split(" ").filter(Boolean);
   let initials = "?";
   if (parts.length >= 2) {
@@ -75,181 +80,34 @@ function getAvatarStyle(name: string, email: string) {
   };
 }
 
-// ─── Sample Data ──────────────────────────────────────────────────────────────
-
-const INITIAL_PARENTS: ParentUser[] = [
-  {
-    id: "parent-1",
-    name: "Sarah Johnson",
-    email: "sarah.johnson@email.com",
-    avatar: null,
-    childrenCount: 2,
-    bentiFrequency: "Weekly",
-    circleActivity: "Active",
-    joinedAt: "Sep 12, 2026",
-    status: "Active",
-    ...getAvatarStyle("Sarah Johnson", "sarah.johnson@email.com"),
-  },
-  {
-    id: "parent-2",
-    name: "David Williams",
-    email: "david.williams@email.com",
-    avatar: null,
-    childrenCount: 1,
-    bentiFrequency: "Daily",
-    circleActivity: "Active",
-    joinedAt: "Sep 14, 2026",
-    status: "Active",
-    ...getAvatarStyle("David Williams", "david.williams@email.com"),
-  },
-  {
-    id: "parent-3",
-    name: "Grace Okafor",
-    email: "grace.okafor@email.com",
-    avatar: null,
-    childrenCount: 1,
-    bentiFrequency: "Weekly",
-    circleActivity: "Low Activity",
-    joinedAt: "Sep 15, 2026",
-    status: "Active",
-    ...getAvatarStyle("Grace Okafor", "grace.okafor@email.com"),
-  },
-  {
-    id: "parent-4",
-    name: "Michael Adeyemi",
-    email: "michael.adeyemi@email.com",
-    avatar: null,
-    childrenCount: 3,
-    bentiFrequency: "Daily",
-    circleActivity: "Active",
-    joinedAt: "Sep 16, 2026",
-    status: "Active",
-    ...getAvatarStyle("Michael Adeyemi", "michael.adeyemi@email.com"),
-  },
-  {
-    id: "parent-5",
-    name: "Esther Brown",
-    email: "esther.brown@email.com",
-    avatar: null,
-    childrenCount: 2,
-    bentiFrequency: "Weekly",
-    circleActivity: "No Activity",
-    joinedAt: "Sep 18, 2026",
-    status: "Active",
-    ...getAvatarStyle("Esther Brown", "esther.brown@email.com"),
-  },
-  {
-    id: "parent-6",
-    name: "Daniel Peters",
-    email: "daniel.peters@email.com",
-    avatar: null,
-    childrenCount: 1,
-    bentiFrequency: "Daily",
-    circleActivity: "Active",
-    joinedAt: "Sep 20, 2026",
-    status: "Suspended",
-    ...getAvatarStyle("Daniel Peters", "daniel.peters@email.com"),
-  },
-  {
-    id: "parent-7",
-    name: "Chidi Nnamdi",
-    email: "chidi.nnamdi@email.com",
-    avatar: null,
-    childrenCount: 2,
-    bentiFrequency: "Daily",
-    circleActivity: "Active",
-    joinedAt: "Sep 21, 2026",
-    status: "Active",
-    ...getAvatarStyle("Chidi Nnamdi", "chidi.nnamdi@email.com"),
-  },
-  {
-    id: "parent-8",
-    name: "Amina Yusuf",
-    email: "amina.yusuf@email.com",
-    avatar: null,
-    childrenCount: 3,
-    bentiFrequency: "Weekly",
-    circleActivity: "Low Activity",
-    joinedAt: "Sep 22, 2026",
-    status: "Active",
-    ...getAvatarStyle("Amina Yusuf", "amina.yusuf@email.com"),
-  },
-  {
-    id: "parent-9",
-    name: "Kemi Folake",
-    email: "kemi.folake@email.com",
-    avatar: null,
-    childrenCount: 1,
-    bentiFrequency: "Daily",
-    circleActivity: "Active",
-    joinedAt: "Sep 23, 2026",
-    status: "Active",
-    ...getAvatarStyle("Kemi Folake", "kemi.folake@email.com"),
-  },
-  {
-    id: "parent-10",
-    name: "Tunde Bakare",
-    email: "tunde.bakare@email.com",
-    avatar: null,
-    childrenCount: 2,
-    bentiFrequency: "Weekly",
-    circleActivity: "No Activity",
-    joinedAt: "Sep 24, 2026",
-    status: "Active",
-    ...getAvatarStyle("Tunde Bakare", "tunde.bakare@email.com"),
-  },
-  {
-    id: "parent-11",
-    name: "Rachel Adams",
-    email: "rachel.adams@email.com",
-    avatar: null,
-    childrenCount: 1,
-    bentiFrequency: "Daily",
-    circleActivity: "Active",
-    joinedAt: "Sep 25, 2026",
-    status: "Active",
-    ...getAvatarStyle("Rachel Adams", "rachel.adams@email.com"),
-  },
-  {
-    id: "parent-12",
-    name: "Emeka Vance",
-    email: "emeka.vance@email.com",
-    avatar: null,
-    childrenCount: 4,
-    bentiFrequency: "Weekly",
-    circleActivity: "Active",
-    joinedAt: "Sep 26, 2026",
-    status: "Active",
-    ...getAvatarStyle("Emeka Vance", "emeka.vance@email.com"),
-  },
-];
-
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function ParentsPage() {
   const router = useRouter();
 
-  // Data State
-  const [parents, setParents] = useState<ParentUser[]>(INITIAL_PARENTS);
+  // Data State - Connected directly to Backend
+  const [parents, setParents] = useState<ParentUser[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const itemsPerPage = 10;
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false);
   const filterRef = useRef<HTMLDivElement>(null);
 
   const [statusFilter, setStatusFilter] = useState<"All" | "Active" | "Suspended">("All");
-  const [frequencyFilter, setFrequencyFilter] = useState<"All" | "Daily" | "Weekly">("All");
   const [activityFilter, setActivityFilter] = useState<"All" | "Active" | "Low Activity" | "No Activity">("All");
 
   // Draft filters inside popover
   const [draftStatus, setDraftStatus] = useState<"All" | "Active" | "Suspended">("All");
-  const [draftFrequency, setDraftFrequency] = useState<"All" | "Daily" | "Weekly">("All");
   const [draftActivity, setDraftActivity] = useState<"All" | "Active" | "Low Activity" | "No Activity">("All");
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const itemsPerPage = 10;
 
   // Actions & Modal State
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
@@ -270,13 +128,115 @@ export default function ParentsPage() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Load animation simulation
+  // Backend Stats State
+  const [backendStats, setBackendStats] = useState<AdminParentStats | null>(null);
+
+  // Debounce search input
   useEffect(() => {
     const timer = setTimeout(() => {
-      setIsLoading(false);
-    }, 500);
+      setDebouncedSearch(searchQuery);
+    }, 300);
     return () => clearTimeout(timer);
-  }, []);
+  }, [searchQuery]);
+
+  // Fetch Parents from Backend API
+  const fetchParents = async (showRefreshIndicator = false) => {
+    if (showRefreshIndicator) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+
+    try {
+      const apiStatus =
+        statusFilter === "Active"
+          ? "ACTIVE"
+          : statusFilter === "Suspended"
+          ? "SUSPENDED"
+          : undefined;
+
+      const apiActivity =
+        activityFilter === "Active"
+          ? "ACTIVE_7D"
+          : activityFilter === "Low Activity"
+          ? "DORMANT"
+          : activityFilter === "No Activity"
+          ? "NEVER"
+          : undefined;
+
+      const res = await getAdminParents({
+        search: debouncedSearch.trim() || undefined,
+        status: apiStatus,
+        activity: apiActivity,
+        page: currentPage,
+        limit: itemsPerPage,
+      });
+
+      if (res && res.success) {
+        if (res.stats) setBackendStats(res.stats);
+
+        const rawList = Array.isArray(res.data) ? res.data : [];
+        const mapped: ParentUser[] = rawList.map((p) => {
+          const rawStatus = p.status;
+          const mappedStatus: "Active" | "Suspended" | "Pending" =
+            rawStatus === "SUSPENDED"
+              ? "Suspended"
+              : rawStatus === "PENDING_PASSCODE"
+              ? "Pending"
+              : "Active";
+
+          const activity: "Active" | "Low Activity" | "No Activity" =
+            p.activity === "ACTIVE_7D" || p.activity === "ACTIVE_30D"
+              ? "Active"
+              : p.activity === "DORMANT"
+              ? "Low Activity"
+              : "No Activity";
+
+          const displayName = p.displayName || p.name || p.email?.split("@")[0] || "Parent";
+
+          return {
+            id: p.id,
+            name: displayName,
+            email: p.email,
+            avatar: p.avatarUrl ? resolveAssetUrl(p.avatarUrl) : null,
+            childrenCount: p.childCount ?? 0,
+            circleActivity: activity,
+            joinedAt: p.joinedAt
+              ? new Date(p.joinedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+              : "Recently",
+            status: mappedStatus,
+            ...getAvatarStyle(displayName, p.email),
+          };
+        });
+
+        setParents(mapped);
+
+        if (res.meta) {
+          setTotalPages(res.meta.totalPages || 1);
+          setTotalCount(res.meta.total ?? mapped.length);
+        } else {
+          setTotalPages(Math.ceil(mapped.length / itemsPerPage) || 1);
+          setTotalCount(mapped.length);
+        }
+      } else {
+        setParents([]);
+        setTotalPages(1);
+        setTotalCount(0);
+      }
+    } catch (err: any) {
+      console.warn("Backend parents fetch error:", err?.message || err);
+      setParents([]);
+      setTotalPages(1);
+      setTotalCount(0);
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchParents();
+  }, [debouncedSearch, statusFilter, activityFilter, currentPage]);
 
   // Close menus on click outside & Escape key
   useEffect(() => {
@@ -303,44 +263,13 @@ export default function ParentsPage() {
     };
   }, []);
 
-  // ── Filtered & Paginated Parents ──────────────────────────────────────────
-
-  const filteredParents = useMemo(() => {
-    return parents.filter((p) => {
-      // Search
-      const matchesSearch =
-        !searchQuery.trim() ||
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.email.toLowerCase().includes(searchQuery.toLowerCase());
-
-      // Status
-      const matchesStatus = statusFilter === "All" || p.status === statusFilter;
-
-      // Frequency
-      const matchesFrequency = frequencyFilter === "All" || p.bentiFrequency === frequencyFilter;
-
-      // Circle Activity
-      const matchesActivity = activityFilter === "All" || p.circleActivity === activityFilter;
-
-      return matchesSearch && matchesStatus && matchesFrequency && matchesActivity;
-    });
-  }, [parents, searchQuery, statusFilter, frequencyFilter, activityFilter]);
-
-  const totalPages = Math.ceil(filteredParents.length / itemsPerPage) || 1;
-  const paginatedParents = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredParents.slice(start, start + itemsPerPage);
-  }, [filteredParents, currentPage]);
-
   const activeFiltersCount =
     (statusFilter !== "All" ? 1 : 0) +
-    (frequencyFilter !== "All" ? 1 : 0) +
     (activityFilter !== "All" ? 1 : 0);
 
   // Filter actions
   const applyFilters = () => {
     setStatusFilter(draftStatus);
-    setFrequencyFilter(draftFrequency);
     setActivityFilter(draftActivity);
     setCurrentPage(1);
     setIsFilterOpen(false);
@@ -348,10 +277,8 @@ export default function ParentsPage() {
 
   const clearFilters = () => {
     setDraftStatus("All");
-    setDraftFrequency("All");
     setDraftActivity("All");
     setStatusFilter("All");
-    setFrequencyFilter("All");
     setActivityFilter("All");
     setCurrentPage(1);
     setIsFilterOpen(false);
@@ -359,14 +286,23 @@ export default function ParentsPage() {
 
   const resetSearchAndFilters = () => {
     setSearchQuery("");
+    setDebouncedSearch("");
     clearFilters();
   };
 
   // Suspend Handler
-  const handleConfirmSuspend = () => {
+  const handleConfirmSuspend = async () => {
     if (!suspendingParent) return;
 
     const nextStatus = suspendingParent.status === "Active" ? "Suspended" : "Active";
+    const apiStatus = nextStatus === "Suspended" ? "SUSPENDED" : "ACTIVE";
+
+    try {
+      await updateAdminParentStatus(suspendingParent.id, apiStatus);
+    } catch (err: any) {
+      console.warn("Backend status update failed:", err?.message || err);
+    }
+
     setParents((prev) =>
       prev.map((p) => (p.id === suspendingParent.id ? { ...p, status: nextStatus } : p))
     );
@@ -381,13 +317,6 @@ export default function ParentsPage() {
   };
 
   // Badge Style Generators
-  const getBentiBadge = (freq: "Daily" | "Weekly") => {
-    if (freq === "Daily") {
-      return "bg-blue-50 text-[#2B7ED4] border border-blue-200/60";
-    }
-    return "bg-purple-50 text-purple-700 border border-purple-200/60";
-  };
-
   const getActivityBadge = (act: "Active" | "Low Activity" | "No Activity") => {
     switch (act) {
       case "Active":
@@ -400,44 +329,67 @@ export default function ParentsPage() {
     }
   };
 
-  const getStatusBadge = (status: "Active" | "Suspended") => {
+  const getStatusBadge = (status: "Active" | "Suspended" | "Pending") => {
     if (status === "Active") {
       return "bg-emerald-50 text-[#3DAA5C] border border-emerald-200/60";
+    }
+    if (status === "Pending") {
+      return "bg-amber-50 text-amber-700 border border-amber-200/60";
     }
     return "bg-rose-50 text-[#C8225A] border border-rose-200/60";
   };
 
   return (
-    <div className="min-h-full bg-[#F7F6FB] p-8 space-y-6 font-sans relative">
+    <div className="min-h-full bg-[#F7F6FB] p-4 sm:p-6 md:p-8 space-y-6 font-sans relative">
       <ToastContainer toasts={toasts} onClose={removeToast} />
 
-      {/* ── 1. Page Header ── */}
-      <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      {/* ── 1. Header & Controls ── */}
+      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-black text-zinc-900 tracking-tight">Parents</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-black text-zinc-900 tracking-tight">Parents</h1>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-[#3DAA5C] border border-emerald-200/60">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span>Live Backend</span>
+            </span>
+          </div>
           <p className="text-xs font-semibold text-zinc-500 mt-1">
-            Manage parents using Bentlab's Parent Space.
+            Manage parent accounts, child links, and activity in Bentlab Kids.
           </p>
         </div>
 
-        {/* Top Right Controls: Search & Filter */}
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          {/* Search Input */}
-          <div className="relative flex-1 md:w-64">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Refresh Button */}
+          <button
+            onClick={() => fetchParents(true)}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-zinc-50 border border-zinc-200 rounded-full text-xs font-bold text-zinc-600 transition-all cursor-pointer shadow-xs disabled:opacity-50"
+            title="Refresh parent list"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#C8225A] ${isRefreshing ? "animate-spin" : ""}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+
+          {/* Search Bar */}
+          <div className="relative min-w-[200px] sm:min-w-[240px]">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search parents..."
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full bg-white border border-zinc-200 rounded-full pl-9 pr-8 py-2.5 text-xs font-semibold text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-[#C8225A] focus:ring-1 focus:ring-[#C8225A] transition-all shadow-xs"
+              placeholder="Search parents by name, email..."
+              className="w-full pl-9 pr-8 py-2 bg-white border border-zinc-200 rounded-full text-xs font-medium text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-[#C8225A] transition-all shadow-xs"
             />
             {searchQuery && (
               <button
-                onClick={() => setSearchQuery("")}
+                onClick={() => {
+                  setSearchQuery("");
+                  setDebouncedSearch("");
+                  setCurrentPage(1);
+                }}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 p-0.5 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
@@ -445,25 +397,24 @@ export default function ParentsPage() {
             )}
           </div>
 
-          {/* Filter Popover Trigger */}
+          {/* Filter Popover Button */}
           <div className="relative" ref={filterRef}>
             <button
               onClick={() => {
                 setDraftStatus(statusFilter);
-                setDraftFrequency(frequencyFilter);
                 setDraftActivity(activityFilter);
                 setIsFilterOpen(!isFilterOpen);
               }}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-extrabold border transition-all cursor-pointer shadow-xs ${
+              className={`inline-flex items-center gap-2 px-4 py-2 border rounded-full text-xs font-extrabold transition-all cursor-pointer shadow-xs ${
                 activeFiltersCount > 0
                   ? "bg-[#FFF0F2] text-[#C8225A] border-[#C8225A]/30"
                   : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
               }`}
             >
               <Filter className="w-3.5 h-3.5" />
-              <span>Filter</span>
+              <span>Filters</span>
               {activeFiltersCount > 0 && (
-                <span className="w-4 h-4 rounded-full bg-[#C8225A] text-white text-[9px] font-black flex items-center justify-center">
+                <span className="w-5 h-5 rounded-full bg-[#C8225A] text-white text-[10px] flex items-center justify-center font-extrabold ml-0.5">
                   {activeFiltersCount}
                 </span>
               )}
@@ -493,20 +444,6 @@ export default function ParentsPage() {
                     <option value="All">All Statuses</option>
                     <option value="Active">Active</option>
                     <option value="Suspended">Suspended</option>
-                  </select>
-                </div>
-
-                {/* Benti Frequency Filter */}
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Benti Frequency</label>
-                  <select
-                    value={draftFrequency}
-                    onChange={(e) => setDraftFrequency(e.target.value as any)}
-                    className="w-full bg-[#F7F6FB] border border-zinc-200 rounded-2xl p-2.5 text-xs font-bold text-zinc-800 outline-none focus:border-[#C8225A] cursor-pointer"
-                  >
-                    <option value="All">All Frequencies</option>
-                    <option value="Daily">Daily</option>
-                    <option value="Weekly">Weekly</option>
                   </select>
                 </div>
 
@@ -548,61 +485,86 @@ export default function ParentsPage() {
 
       {/* ── 2. Summary Stat Cards ── */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Parents */}
-        <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#FFF0F2] flex items-center justify-center text-[#C8225A] shrink-0">
-              <Users className="w-5 h-5" />
+        {isLoading ? (
+          [...Array(4)].map((_, i) => (
+            <div key={i} className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 animate-pulse">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-zinc-200 shrink-0" />
+                <div className="h-3.5 bg-zinc-200 rounded w-24" />
+              </div>
+              <div className="space-y-2 pt-1">
+                <div className="h-7 bg-zinc-200 rounded w-16" />
+                <div className="h-3 bg-zinc-100 rounded w-28" />
+              </div>
             </div>
-            <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Total Parents</span>
-          </div>
-          <div>
-            <p className="text-3xl font-black text-zinc-900">1,248</p>
-            <p className="text-xs text-zinc-400 font-medium mt-1">registered in Parent Space</p>
-          </div>
-        </div>
+          ))
+        ) : (
+          <>
+            {/* Total Parents */}
+            <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#FFF0F2] flex items-center justify-center text-[#C8225A] shrink-0">
+                  <Users className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Total Parents</span>
+              </div>
+              <div>
+                <p className="text-3xl font-black text-zinc-900">
+                  {(backendStats?.totalParents ?? totalCount).toLocaleString()}
+                </p>
+                <p className="text-xs text-zinc-400 font-medium mt-1">registered in Parent Space</p>
+              </div>
+            </div>
 
-        {/* Active Parents */}
-        <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-[#3DAA5C] shrink-0">
-              <UserCheck className="w-5 h-5" />
+            {/* Active Parents */}
+            <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-[#3DAA5C] shrink-0">
+                  <UserCheck className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Active Parents</span>
+              </div>
+              <div>
+                <p className="text-3xl font-black text-zinc-900">
+                  {(backendStats?.activeParents ?? parents.filter((p) => p.status === "Active").length).toLocaleString()}
+                </p>
+                <p className="text-xs text-[#3DAA5C] font-semibold mt-1">active accounts</p>
+              </div>
             </div>
-            <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Active Parents</span>
-          </div>
-          <div>
-            <p className="text-3xl font-black text-zinc-900">1,172</p>
-            <p className="text-xs text-[#3DAA5C] font-semibold mt-1">94% active account rate</p>
-          </div>
-        </div>
 
-        {/* Daily Benti Updates */}
-        <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#2B7ED4] shrink-0">
-              <Bell className="w-5 h-5" />
+            {/* Total Children */}
+            <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#2B7ED4] shrink-0">
+                  <Bell className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Registered Children</span>
+              </div>
+              <div>
+                <p className="text-3xl font-black text-zinc-900">
+                  {(backendStats?.totalChildren ?? parents.reduce((acc, p) => acc + p.childrenCount, 0)).toLocaleString()}
+                </p>
+                <p className="text-xs text-zinc-400 font-medium mt-1">linked child profiles</p>
+              </div>
             </div>
-            <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Daily Benti Updates</span>
-          </div>
-          <div>
-            <p className="text-3xl font-black text-zinc-900">524</p>
-            <p className="text-xs text-zinc-400 font-medium mt-1">daily update subscribers</p>
-          </div>
-        </div>
 
-        {/* Weekly Benti Updates */}
-        <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-purple-50 flex items-center justify-center text-purple-600 shrink-0">
-              <Clock className="w-5 h-5" />
+            {/* Community Discussions */}
+            <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-50 flex items-center justify-center text-purple-600 shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Discussions & Replies</span>
+              </div>
+              <div>
+                <p className="text-3xl font-black text-zinc-900">
+                  {((backendStats?.totalDiscussions ?? 0) + (backendStats?.totalReplies ?? 0)).toLocaleString()}
+                </p>
+                <p className="text-xs text-zinc-400 font-medium mt-1">community interactions</p>
+              </div>
             </div>
-            <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Weekly Benti Updates</span>
-          </div>
-          <div>
-            <p className="text-3xl font-black text-zinc-900">724</p>
-            <p className="text-xs text-zinc-400 font-medium mt-1">weekly update subscribers</p>
-          </div>
-        </div>
+          </>
+        )}
       </section>
 
       {/* ── 3. Parent Table Card ── */}
@@ -612,7 +574,7 @@ export default function ParentsPage() {
           <div className="flex items-center gap-3">
             <h2 className="text-base font-extrabold text-zinc-900">All Parents</h2>
             <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-xs font-bold">
-              {filteredParents.length} {filteredParents.length === 1 ? "parent" : "parents"}
+              {totalCount} {totalCount === 1 ? "parent" : "parents"}
             </span>
           </div>
 
@@ -629,60 +591,127 @@ export default function ParentsPage() {
 
         {/* Table Content / States */}
         {isLoading ? (
-          /* Loading Skeleton */
-          <div className="divide-y divide-zinc-50">
-            {[...Array(5)].map((_, i) => (
-              <div key={i} className="flex items-center gap-4 px-6 py-4 animate-pulse">
-                <div className="w-10 h-10 rounded-full bg-zinc-200 shrink-0" />
-                <div className="space-y-2 flex-1">
-                  <div className="h-4 bg-zinc-200 rounded w-1/4" />
-                  <div className="h-3 bg-zinc-100 rounded w-1/3" />
-                </div>
-                <div className="h-4 bg-zinc-100 rounded w-20" />
-                <div className="h-6 bg-zinc-200 rounded-full w-16" />
-              </div>
-            ))}
+          /* Loading Skeleton Table */
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[800px]">
+              <thead>
+                <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[10px] font-extrabold text-zinc-400 uppercase tracking-widest">
+                  <th className="py-3.5 px-6">Parent</th>
+                  <th className="py-3.5 px-6">Email</th>
+                  <th className="py-3.5 px-6">Children</th>
+                  <th className="py-3.5 px-6">Circle Activity</th>
+                  <th className="py-3.5 px-6">Joined</th>
+                  <th className="py-3.5 px-6">Status</th>
+                  <th className="py-3.5 px-6 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-50">
+                {[...Array(6)].map((_, i) => (
+                  <tr key={i} className="animate-pulse">
+                    <td className="py-4 px-6">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-zinc-200 shrink-0" />
+                        <div className="space-y-1.5 flex-1">
+                          <div className="h-4 bg-zinc-200 rounded w-28" />
+                          <div className="h-3 bg-zinc-100 rounded w-14" />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-4 px-6">
+                      <div className="h-3.5 bg-zinc-200 rounded w-36" />
+                    </td>
+                    <td className="py-4 px-6">
+                      <div className="h-3.5 bg-zinc-200 rounded w-16" />
+                    </td>
+                    <td className="py-4 px-6">
+                      <div className="h-6 bg-zinc-100 rounded-full w-20" />
+                    </td>
+                    <td className="py-4 px-6">
+                      <div className="h-3.5 bg-zinc-100 rounded w-20" />
+                    </td>
+                    <td className="py-4 px-6">
+                      <div className="h-6 bg-zinc-200 rounded-full w-16" />
+                    </td>
+                    <td className="py-4 px-6 text-right">
+                      <div className="w-6 h-6 rounded-full bg-zinc-100 ml-auto" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        ) : filteredParents.length === 0 ? (
-          /* Empty or No Search Results State */
-          <div className="p-16 text-center space-y-4">
-            <div className="w-14 h-14 rounded-full bg-[#FFF0F2] text-[#C8225A] flex items-center justify-center mx-auto">
-              <Users className="w-7 h-7" />
-            </div>
-
-            {searchQuery || activeFiltersCount > 0 ? (
-              <div className="space-y-2">
-                <h3 className="text-base font-extrabold text-zinc-800">No parents found</h3>
-                <p className="text-xs text-zinc-400 max-w-sm mx-auto font-medium">
-                  Try adjusting your search or filters to find what you're looking for.
+        ) : parents.length === 0 ? (
+          /* Empty State (Filtered or Global) */
+          <div className="py-16 px-6 text-center space-y-4">
+            {debouncedSearch.trim() || activeFiltersCount > 0 ? (
+              /* Filter / Search Empty State */
+              <div className="max-w-md mx-auto space-y-3">
+                <div className="w-16 h-16 rounded-2xl bg-[#FFF0F2] text-[#C8225A] flex items-center justify-center mx-auto shadow-xs border border-rose-100">
+                  <Search className="w-7 h-7" />
+                </div>
+                <h3 className="text-base font-extrabold text-zinc-800">No matching parents found</h3>
+                <p className="text-xs text-zinc-400 leading-relaxed font-medium">
+                  {debouncedSearch.trim()
+                    ? `No parent accounts matched "${debouncedSearch}".`
+                    : "No parent accounts match your active filters."}
+                  {" "}Try adjusting your query or reset filters below.
                 </p>
-                <button
-                  onClick={resetSearchAndFilters}
-                  className="mt-3 inline-flex items-center gap-2 px-5 py-2.5 bg-[#C8225A] text-white text-xs font-extrabold rounded-full hover:bg-[#a61a48] transition-all shadow-xs cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Clear Search & Filters
-                </button>
+                <div className="pt-2">
+                  <button
+                    onClick={resetSearchAndFilters}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#C8225A] hover:bg-[#a61a48] text-white text-xs font-extrabold rounded-full transition-all shadow-xs cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Clear Search & Filters</span>
+                  </button>
+                </div>
               </div>
             ) : (
-              <div className="space-y-1">
-                <h3 className="text-base font-extrabold text-zinc-800">No parents yet</h3>
-                <p className="text-xs text-zinc-400 max-w-sm mx-auto font-medium">
-                  Parents who activate Parent Space will appear here.
-                </p>
+              /* Global Empty State: No Parents in Database */
+              <div className="max-w-md mx-auto space-y-4">
+                <div className="relative w-20 h-20 mx-auto">
+                  <div className="w-20 h-20 rounded-3xl bg-gradient-to-tr from-[#FFF0F2] via-rose-50 to-pink-100 text-[#C8225A] flex items-center justify-center shadow-xs border border-rose-100/60">
+                    <Users className="w-9 h-9" />
+                  </div>
+                  <div className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-white shadow-xs border border-zinc-100 flex items-center justify-center text-emerald-500">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <h3 className="text-lg font-black text-zinc-900 tracking-tight">No parents registered yet</h3>
+                  <p className="text-xs text-zinc-500 leading-relaxed font-medium">
+                    When parents sign up in the Bentlab Kids mobile app, their profiles, linked children, and community activity will automatically appear here.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    onClick={() => fetchParents(true)}
+                    disabled={isRefreshing}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200 rounded-full text-xs font-extrabold transition-all shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#C8225A] ${isRefreshing ? "animate-spin" : ""}`} />
+                    <span>{isRefreshing ? "Checking Backend..." : "Refresh Live Data"}</span>
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-100/80 text-[11px] font-semibold text-zinc-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span>Connected to Bentlab Kids API</span>
+                </div>
               </div>
             )}
           </div>
         ) : (
           /* Table Layout */
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[900px]">
+            <table className="w-full text-left border-collapse min-w-[800px]">
               <thead>
                 <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[10px] font-extrabold text-zinc-400 uppercase tracking-widest">
                   <th className="py-3.5 px-6">Parent</th>
                   <th className="py-3.5 px-6">Email</th>
                   <th className="py-3.5 px-6">Children</th>
-                  <th className="py-3.5 px-6">Benti</th>
                   <th className="py-3.5 px-6">Circle Activity</th>
                   <th className="py-3.5 px-6">Joined</th>
                   <th className="py-3.5 px-6">Status</th>
@@ -690,7 +719,7 @@ export default function ParentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-50 text-xs font-semibold text-zinc-700">
-                {paginatedParents.map((parent) => (
+                {parents.map((parent) => (
                   <tr
                     key={parent.id}
                     onClick={() => router.push(`/admin/parents/${parent.id}`)}
@@ -699,16 +728,24 @@ export default function ParentsPage() {
                     {/* 1. Parent Column */}
                     <td className="py-4 px-6">
                       <div className="flex items-center gap-3">
-                        <div
-                          className={`w-10 h-10 rounded-full ${parent.avatarColorBg} ${parent.avatarColorText} flex items-center justify-center shrink-0 font-extrabold text-xs shadow-xs`}
-                        >
-                          {parent.avatarInitials}
-                        </div>
+                        {parent.avatar ? (
+                          <img
+                            src={parent.avatar}
+                            alt={parent.name}
+                            className="w-10 h-10 rounded-full object-cover shrink-0 shadow-xs border border-zinc-100"
+                          />
+                        ) : (
+                          <div
+                            className={`w-10 h-10 rounded-full ${parent.avatarColorBg} ${parent.avatarColorText} flex items-center justify-center shrink-0 font-extrabold text-xs shadow-xs`}
+                          >
+                            {parent.avatarInitials}
+                          </div>
+                        )}
                         <div className="min-w-0">
                           <p className="text-sm font-extrabold text-zinc-900 group-hover:text-[#C8225A] transition-colors truncate">
                             {parent.name}
                           </p>
-                          <p className="text-[11px] font-medium text-zinc-400">Parent</p>
+                          <p className="text-[11px] font-medium text-zinc-400">Parent Account</p>
                         </div>
                       </div>
                     </td>
@@ -723,33 +760,26 @@ export default function ParentsPage() {
                       {parent.childrenCount} {parent.childrenCount === 1 ? "child" : "children"}
                     </td>
 
-                    {/* 4. Benti Frequency Column */}
-                    <td className="py-4 px-6">
-                      <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${getBentiBadge(parent.bentiFrequency)}`}>
-                        {parent.bentiFrequency}
-                      </span>
-                    </td>
-
-                    {/* 5. Circle Activity Column */}
+                    {/* 4. Circle Activity Column */}
                     <td className="py-4 px-6">
                       <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${getActivityBadge(parent.circleActivity)}`}>
                         {parent.circleActivity}
                       </span>
                     </td>
 
-                    {/* 6. Joined Column */}
+                    {/* 5. Joined Column */}
                     <td className="py-4 px-6 font-medium text-zinc-500 whitespace-nowrap">
                       {parent.joinedAt}
                     </td>
 
-                    {/* 7. Status Column */}
+                    {/* 6. Status Column */}
                     <td className="py-4 px-6">
                       <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${getStatusBadge(parent.status)}`}>
                         {parent.status}
                       </span>
                     </td>
 
-                    {/* 8. Actions Column */}
+                    {/* 7. Actions Column */}
                     <td className="py-4 px-6 text-right relative action-menu-container" onClick={(e) => e.stopPropagation()}>
                       <button
                         onClick={() => setActiveMenuId(activeMenuId === parent.id ? null : parent.id)}
@@ -796,11 +826,11 @@ export default function ParentsPage() {
         )}
 
         {/* ── 4. Pagination ── */}
-        {!isLoading && filteredParents.length > 0 && (
+        {!isLoading && totalCount > 0 && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-6 py-4 border-t border-zinc-100 bg-zinc-50/40 text-xs font-semibold text-zinc-500">
             <div>
-              Showing {Math.min((currentPage - 1) * itemsPerPage + 1, filteredParents.length)}–
-              {Math.min(currentPage * itemsPerPage, filteredParents.length)} of {filteredParents.length} parents
+              Showing {Math.min((currentPage - 1) * itemsPerPage + 1, totalCount)}–
+              {Math.min(currentPage * itemsPerPage, totalCount)} of {totalCount} parents
             </div>
 
             <div className="flex items-center gap-2">

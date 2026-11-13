@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -10,28 +10,18 @@ import {
   Clock,
   Sparkles,
   Heart,
-  Eye,
   CheckCircle2,
   ChevronRight,
-  X,
   ExternalLink,
   BookOpen,
-  Bell,
   Shield,
   Layers,
+  Mail,
 } from "lucide-react";
 import { ToastContainer, ToastItem } from "@/components/Toast";
+import { getAdminChildById } from "@/lib/api";
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
-
-export interface ChildUpdateLog {
-  id: string;
-  pillar: "Growth & Development" | "Faith at Home" | "Infant Care & Milestones" | "Language & Words" | "Family Prayer";
-  excerpt: string;
-  fullContent: string;
-  status: "Delivered" | "Scheduled" | "Failed";
-  sentAt: string;
-}
 
 export interface ChildProfileDetail {
   id: string;
@@ -42,13 +32,9 @@ export interface ChildProfileDetail {
   dateOfBirthOrDue: string;
   currentAge: string;
   stage: "Pregnancy" | "Infant" | "Toddler" | "Early Childhood" | "Older Kids";
-  bentiCadence: "Daily" | "Weekly";
-  lastDeliveredUpdate: string;
-  nextScheduledUpdate: string;
   avatarBg: string;
   avatarText: string;
   avatarInitials: string;
-  updatesHistory: ChildUpdateLog[];
 }
 
 // ─── Demo Children Database ───────────────────────────────────────────────────
@@ -63,30 +49,9 @@ const CHILD_DATABASE: Record<string, ChildProfileDetail> = {
     dateOfBirthOrDue: "May 20, 2023",
     currentAge: "3 years, 4 months",
     stage: "Early Childhood",
-    bentiCadence: "Weekly",
-    lastDeliveredUpdate: "September 23, 2026",
-    nextScheduledUpdate: "September 30, 2026",
     avatarBg: "bg-purple-100",
     avatarText: "text-purple-700",
     avatarInitials: "AJ",
-    updatesHistory: [
-      {
-        id: "up-101",
-        pillar: "Growth & Development",
-        excerpt: "At this stage, children are continuing to develop fine motor skills, curiosity, and imaginative storytelling during daily play...",
-        fullContent: "At 3 years and 4 months, your child's brain is rapidly connecting spatial awareness with creative expression. Encourage drawing with thick crayons and building block towers together.",
-        status: "Delivered",
-        sentAt: "Sep 23, 2026 · 7:00 PM",
-      },
-      {
-        id: "up-102",
-        pillar: "Faith at Home",
-        excerpt: "Today's family activity focuses on gratitude and simple bedtime prayers to build early faith routines together...",
-        fullContent: "Build a sweet nighttime habit by asking your child to name 3 things they are thankful for today before reciting a short prayer together.",
-        status: "Delivered",
-        sentAt: "Sep 20, 2026 · 7:00 PM",
-      },
-    ],
   },
   "child-2": {
     id: "child-2",
@@ -97,22 +62,9 @@ const CHILD_DATABASE: Record<string, ChildProfileDetail> = {
     dateOfBirthOrDue: "January 15, 2026",
     currentAge: "8 months",
     stage: "Infant",
-    bentiCadence: "Weekly",
-    lastDeliveredUpdate: "September 23, 2026",
-    nextScheduledUpdate: "September 30, 2026",
     avatarBg: "bg-blue-100",
     avatarText: "text-[#2B7ED4]",
     avatarInitials: "DJ",
-    updatesHistory: [
-      {
-        id: "up-103",
-        pillar: "Infant Care & Milestones",
-        excerpt: "Your baby is exploring soft textures and babbling new sound combinations during interactive tummy time...",
-        fullContent: "At 8 months, infants love tactile exploration. Let your baby feel soft fabrics and listen to cheerful praise lullabies.",
-        status: "Delivered",
-        sentAt: "Sep 23, 2026 · 7:00 PM",
-      },
-    ],
   },
   "child-3": {
     id: "child-3",
@@ -123,22 +75,9 @@ const CHILD_DATABASE: Record<string, ChildProfileDetail> = {
     dateOfBirthOrDue: "Due January 30, 2027",
     currentAge: "Week 20",
     stage: "Pregnancy",
-    bentiCadence: "Daily",
-    lastDeliveredUpdate: "September 24, 2026",
-    nextScheduledUpdate: "September 25, 2026",
     avatarBg: "bg-rose-100",
     avatarText: "text-[#C8225A]",
     avatarInitials: "BW",
-    updatesHistory: [
-      {
-        id: "up-301",
-        pillar: "Growth & Development",
-        excerpt: "At Week 20, your baby's hearing is developing rapidly. Gentle music and calm spoken words create early comfort...",
-        fullContent: "Your baby is about the size of a banana! Hearing is developing well, so speaking softly and playing calming lullabies can help bond with your baby.",
-        status: "Delivered",
-        sentAt: "Sep 24, 2026 · 8:00 AM",
-      },
-    ],
   },
   "child-4": {
     id: "child-4",
@@ -149,13 +88,9 @@ const CHILD_DATABASE: Record<string, ChildProfileDetail> = {
     dateOfBirthOrDue: "August 10, 2024",
     currentAge: "2 years, 1 month",
     stage: "Toddler",
-    bentiCadence: "Daily",
-    lastDeliveredUpdate: "September 24, 2026",
-    nextScheduledUpdate: "September 25, 2026",
     avatarBg: "bg-amber-100",
     avatarText: "text-amber-700",
     avatarInitials: "ZA",
-    updatesHistory: [],
   },
 };
 
@@ -169,13 +104,9 @@ const FALLBACK_CHILD: ChildProfileDetail = {
   dateOfBirthOrDue: "May 20, 2023",
   currentAge: "3 years, 4 months",
   stage: "Early Childhood",
-  bentiCadence: "Weekly",
-  lastDeliveredUpdate: "September 23, 2026",
-  nextScheduledUpdate: "September 30, 2026",
   avatarBg: "bg-purple-100",
   avatarText: "text-purple-700",
   avatarInitials: "AJ",
-  updatesHistory: [],
 };
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -188,7 +119,6 @@ export default function ChildProfileDetailsPage() {
   // State
   const [child, setChild] = useState<ChildProfileDetail | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [selectedUpdateModal, setSelectedUpdateModal] = useState<ChildUpdateLog | null>(null);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -207,30 +137,79 @@ export default function ChildProfileDetailsPage() {
 
   // Load Child Data
   useEffect(() => {
+    let isMounted = true;
     setIsLoading(true);
-    const timer = setTimeout(() => {
-      const found = CHILD_DATABASE[rawId] || {
-        ...FALLBACK_CHILD,
-        id: rawId,
-        name: rawId.startsWith("child-") ? `Child ${rawId.split("-")[1]}` : "Child Profile",
-      };
-      setChild(found);
-      setIsLoading(false);
-    }, 350);
 
-    return () => clearTimeout(timer);
-  }, [rawId]);
+    async function loadData() {
+      try {
+        const res = await getAdminChildById(rawId);
+        if (isMounted && res && res.success && res.data) {
+          const d = res.data;
+          const rawStage = (d.stage || "").toUpperCase();
+          const mappedStage =
+            rawStage === "PREGNANCY"
+              ? "Pregnancy"
+              : rawStage === "NEWBORN" || rawStage === "INFANT"
+              ? "Infant"
+              : rawStage === "TODDLER"
+              ? "Toddler"
+              : rawStage === "PRESCHOOL" || rawStage === "EARLY_SCHOOL"
+              ? "Early Childhood"
+              : "Older Kids";
 
-  // Escape Key Handler for Modal
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setSelectedUpdateModal(null);
+          const style =
+            rawStage === "PREGNANCY"
+              ? { bg: "bg-rose-100", text: "text-[#C8225A]" }
+              : rawStage === "INFANT" || rawStage === "NEWBORN"
+              ? { bg: "bg-blue-100", text: "text-[#2B7ED4]" }
+              : rawStage === "TODDLER"
+              ? { bg: "bg-[#FFF0F2]", text: "text-[#C8225A]" }
+              : rawStage === "PRESCHOOL" || rawStage === "EARLY_SCHOOL"
+              ? { bg: "bg-purple-100", text: "text-purple-700" }
+              : { bg: "bg-emerald-100", text: "text-[#3DAA5C]" };
+
+          const mappedChild: ChildProfileDetail = {
+            id: d.id,
+            name: d.name || d.nickname || "Child Profile",
+            parentId: d.parentId || d.parent?.id || "parent-1",
+            parentName: d.parentName || d.parent?.name || "Parent",
+            parentEmail: d.parentEmail || d.parent?.email || "",
+            dateOfBirthOrDue: d.birthDate
+              ? new Date(d.birthDate).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
+              : d.dueDate
+              ? `Due ${new Date(d.dueDate).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`
+              : "Not provided",
+            currentAge: d.age || (d.ageInMonths ? `${d.ageInMonths} months` : "Baby"),
+            stage: mappedStage as any,
+            avatarBg: style.bg,
+            avatarText: style.text,
+            avatarInitials: ((d.name || d.nickname || "C").slice(0, 2)).toUpperCase(),
+          };
+
+          setChild(mappedChild);
+          setIsLoading(false);
+          return;
+        }
+      } catch (err: any) {
+        console.warn("Backend child lookup failed, using local database fallback:", err?.message || err);
+      }
+
+      if (isMounted) {
+        const found = CHILD_DATABASE[rawId] || {
+          ...FALLBACK_CHILD,
+          id: rawId,
+          name: rawId.startsWith("child-") ? `Child ${rawId.split("-")[1]}` : "Child Profile",
+        };
+        setChild(found);
+        setIsLoading(false);
       }
     }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+
+    loadData();
+    return () => {
+      isMounted = false;
+    };
+  }, [rawId]);
 
   if (isLoading || !child) {
     return <ChildDetailsSkeleton />;
@@ -252,18 +231,38 @@ export default function ChildProfileDetailsPage() {
     }
   };
 
-  const getPillarBadge = (pillar: string) => {
-    switch (pillar) {
-      case "Growth & Development":
-        return "bg-purple-50 text-purple-700 border border-purple-200/60";
-      case "Faith at Home":
-        return "bg-rose-50 text-[#C8225A] border border-rose-200/60";
-      case "Infant Care & Milestones":
-        return "bg-sky-50 text-sky-700 border border-sky-200/60";
+  const getStageOverview = (stage: string) => {
+    switch (stage) {
+      case "Pregnancy":
+        return {
+          description: "Prenatal bonding and preparation stage. Focus on parental readiness, family prayers, and nursery milestones.",
+          focusAreas: ["Prenatal Bonding & Music", "Maternal Wellbeing", "Family Prayer Habits", "Preparation Checklists"],
+        };
+      case "Infant":
+        return {
+          description: "Early infancy development focused on sensory exploration, feeding rhythms, responsive communication, and motor milestones.",
+          focusAreas: ["Sensory Stimulation", "Motor Skill Development", "Sleep & Feeding Rhythms", "Gentle Praise & Lullabies"],
+        };
+      case "Toddler":
+        return {
+          description: "Active toddlerhood featuring rapid language acquisition, emotional expression, curiosity, and initial independence.",
+          focusAreas: ["Speech & Early Words", "Fine & Gross Motor Play", "Social Emotional Bonding", "Bedtime Gratitude Habits"],
+        };
+      case "Early Childhood":
+        return {
+          description: "Early childhood stage fostering creative storytelling, foundational learning, interactive play, and faith routines.",
+          focusAreas: ["Creative Thinking & Storytelling", "Curiosity & Exploration", "Peer Interaction & Sharing", "Family Devotionals"],
+        };
+      case "Older Kids":
       default:
-        return "bg-blue-50 text-[#2B7ED4] border border-blue-200/60";
+        return {
+          description: "Independent thinking, character building, academic discovery, and strong personal faith foundations.",
+          focusAreas: ["Character & Values", "Critical Thinking & Reading", "Community & Friendship", "Personal Devotional Habits"],
+        };
     }
   };
+
+  const stageInfo = getStageOverview(child.stage);
 
   return (
     <div className="min-h-full bg-[#F7F6FB] p-4 sm:p-6 md:p-8 space-y-6 font-sans relative">
@@ -293,8 +292,13 @@ export default function ChildProfileDetailsPage() {
               {child.avatarInitials}
             </div>
             <div>
-              <h1 className="text-2xl font-black text-zinc-900 tracking-tight">{child.name}</h1>
-              <p className="text-xs font-semibold text-zinc-500 mt-0.5">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-2xl font-black text-zinc-900 tracking-tight">{child.name}</h1>
+                <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${getStageBadge(child.stage)}`}>
+                  {child.stage}
+                </span>
+              </div>
+              <p className="text-xs font-semibold text-zinc-500 mt-1">
                 Parent:{" "}
                 <button
                   onClick={() => router.push(`/admin/parents/${child.parentId}`)}
@@ -307,10 +311,17 @@ export default function ChildProfileDetailsPage() {
           </div>
 
           {/* Right Action */}
-          <div>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => router.push("/admin/child-profiles")}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200 rounded-full font-extrabold text-xs transition-all cursor-pointer shadow-xs"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Profiles</span>
+            </button>
             <button
               onClick={() => router.push(`/admin/parents/${child.parentId}`)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-white hover:bg-[#FFF0F2] text-[#C8225A] border border-[#C8225A]/30 rounded-full font-extrabold text-xs transition-all cursor-pointer shadow-xs"
+              className="inline-flex items-center gap-2 px-5 py-2 bg-white hover:bg-[#FFF0F2] text-[#C8225A] border border-[#C8225A]/30 rounded-full font-extrabold text-xs transition-all cursor-pointer shadow-xs"
             >
               <User className="w-4 h-4" />
               <span>View Parent Account</span>
@@ -321,8 +332,9 @@ export default function ChildProfileDetailsPage() {
 
       {/* ── 2. CHILD MILESTONE & METADATA CARD ── */}
       <section className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-5">
-        <h2 className="text-base font-extrabold text-zinc-900 border-b border-zinc-100 pb-3">
-          Milestone & Stage Information
+        <h2 className="text-base font-extrabold text-zinc-900 border-b border-zinc-100 pb-3 flex items-center gap-2">
+          <Baby className="w-4 h-4 text-[#C8225A]" />
+          <span>Profile & Milestone Information</span>
         </h2>
 
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
@@ -348,151 +360,116 @@ export default function ChildProfileDetailsPage() {
             </span>
           </div>
 
-          {/* Cadence */}
+          {/* Linked Parent */}
           <div className="bg-[#F7F6FB] rounded-2xl p-4 space-y-1">
-            <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Benti Cadence</span>
-            <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-50 text-[#2B7ED4]">
-              {child.bentiCadence}
+            <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Linked Parent</span>
+            <button
+              onClick={() => router.push(`/admin/parents/${child.parentId}`)}
+              className="font-extrabold text-[#C8225A] hover:underline cursor-pointer block truncate text-left"
+              title={child.parentName}
+            >
+              {child.parentName}
+            </button>
+          </div>
+
+          {/* Parent Email */}
+          <div className="bg-[#F7F6FB] rounded-2xl p-4 space-y-1">
+            <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Parent Email</span>
+            <p className="font-bold text-zinc-700 truncate" title={child.parentEmail || "Not provided"}>
+              {child.parentEmail || "Not provided"}
+            </p>
+          </div>
+
+          {/* Profile Status */}
+          <div className="bg-[#F7F6FB] rounded-2xl p-4 space-y-1">
+            <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Profile Status</span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-[#3DAA5C] border border-emerald-200/60">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>Active Profile</span>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* ── 3. DEVELOPMENTAL OVERVIEW & LINKED PARENT CARDS ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Card 1: Stage Overview */}
+        <section className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-purple-600" />
+              <h2 className="text-base font-extrabold text-zinc-900">
+                Stage Overview & Focus
+              </h2>
+            </div>
+            <span className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${getStageBadge(child.stage)}`}>
+              {child.stage}
             </span>
           </div>
 
-          {/* Last Update */}
-          <div className="bg-[#F7F6FB] rounded-2xl p-4 space-y-1">
-            <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Last Delivered</span>
-            <p className="font-bold text-zinc-700">{child.lastDeliveredUpdate}</p>
-          </div>
+          <p className="text-xs font-medium text-zinc-600 leading-relaxed">
+            {stageInfo.description}
+          </p>
 
-          {/* Next Update */}
-          <div className="bg-[#F7F6FB] rounded-2xl p-4 space-y-1">
-            <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Next Scheduled</span>
-            <p className="font-bold text-purple-700">{child.nextScheduledUpdate}</p>
-          </div>
-        </div>
-      </section>
-
-      {/* ── 3. BENTI PERSONALIZATION LOG FOR THIS CHILD ── */}
-      <section className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-100 pb-4">
-          <div>
-            <h2 className="text-base font-extrabold text-zinc-900">
-              Personalized Updates for {child.name}
-            </h2>
-            <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-              History of milestone, activity, and faith content generated for this profile.
-            </p>
-          </div>
-
-          <span className="px-3 py-1 bg-zinc-100 text-zinc-600 rounded-full text-xs font-bold self-start sm:self-auto">
-            {child.updatesHistory.length} updates logged
-          </span>
-        </div>
-
-        {/* ── 4. EMPTY STATE OR UPDATES LIST ── */}
-        {child.updatesHistory.length === 0 ? (
-          <div className="p-12 text-center space-y-3 border border-dashed border-zinc-200 rounded-2xl">
-            <Bell className="w-8 h-8 text-zinc-300 mx-auto" />
-            <h3 className="text-base font-extrabold text-zinc-800">
-              No Benti updates generated yet.
-            </h3>
-            <p className="text-xs text-zinc-400 max-w-md mx-auto font-medium">
-              The first update is scheduled for <span className="font-bold text-purple-700">{child.nextScheduledUpdate}</span>.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {child.updatesHistory.map((log) => (
-              <div
-                key={log.id}
-                onClick={() => setSelectedUpdateModal(log)}
-                className="p-5 rounded-2xl bg-[#F7F6FB] border border-zinc-100 hover:border-purple-200 transition-colors space-y-3 cursor-pointer group"
-              >
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <span className={`px-3 py-1 rounded-full text-xs font-extrabold ${getPillarBadge(log.pillar)}`}>
-                    {log.pillar}
-                  </span>
-
-                  <div className="flex items-center gap-3">
-                    <span className="px-2.5 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-[#3DAA5C] border border-emerald-200/60">
-                      ● {log.status}
-                    </span>
-                    <span className="text-xs font-semibold text-zinc-400">{log.sentAt}</span>
-                  </div>
-                </div>
-
-                <p className="text-xs font-medium text-zinc-700 leading-relaxed italic group-hover:text-zinc-900 transition-colors">
-                  "{log.excerpt}"
-                </p>
-
-                <div className="flex justify-end pt-1">
-                  <button
-                    onClick={() => setSelectedUpdateModal(log)}
-                    className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#C8225A] hover:underline cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>View Full Update</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* ── View Full Update Modal ── */}
-      {selectedUpdateModal && (
-        <div
-          onClick={() => setSelectedUpdateModal(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150 cursor-pointer"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-zinc-100 space-y-4 animate-in zoom-in-95 duration-150 cursor-default"
-          >
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <div className="flex items-center gap-2">
-                <span className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${getPillarBadge(selectedUpdateModal.pillar)}`}>
-                  {selectedUpdateModal.pillar}
+          <div className="space-y-2 pt-1">
+            <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">
+              Key Developmental Focal Points
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {stageInfo.focusAreas.map((area, idx) => (
+                <span
+                  key={idx}
+                  className="px-3 py-1 rounded-xl text-xs font-bold bg-[#F7F6FB] text-zinc-700 border border-zinc-100"
+                >
+                  {area}
                 </span>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-[#3DAA5C]">
-                  {selectedUpdateModal.status}
-                </span>
-              </div>
-              <button
-                onClick={() => setSelectedUpdateModal(null)}
-                className="text-zinc-400 hover:text-zinc-600 p-1.5 rounded-full hover:bg-zinc-50 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <h3 className="text-base font-black text-zinc-900">
-                Personalized Update for {child.name}
-              </h3>
-
-              <div className="space-y-1">
-                <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Generated Content</span>
-                <p className="text-xs text-zinc-700 font-medium leading-relaxed bg-[#F7F6FB] p-4 rounded-2xl border border-zinc-100">
-                  {selectedUpdateModal.fullContent}
-                </p>
-              </div>
-
-              <div className="text-xs text-zinc-400 font-semibold pt-1">
-                Delivery Timestamp: {selectedUpdateModal.sentAt}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-zinc-100">
-              <button
-                onClick={() => setSelectedUpdateModal(null)}
-                className="px-6 py-2 bg-[#C8225A] hover:bg-[#a61a48] text-white text-xs font-extrabold rounded-full transition-all cursor-pointer shadow-xs"
-              >
-                Close
-              </button>
+              ))}
             </div>
           </div>
-        </div>
-      )}
+        </section>
+
+        {/* Card 2: Parent Profile Connection */}
+        <section className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+            <div className="flex items-center gap-2">
+              <User className="w-4 h-4 text-[#C8225A]" />
+              <h2 className="text-base font-extrabold text-zinc-900">
+                Parent Account Details
+              </h2>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-50 text-[#2B7ED4]">
+              <Shield className="w-3 h-3" />
+              <span>Verified Account</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4 bg-[#F7F6FB] p-4 rounded-2xl border border-zinc-100">
+            <div className="w-12 h-12 rounded-xl bg-[#FFF0F2] text-[#C8225A] flex items-center justify-center font-black text-sm shrink-0">
+              {child.parentName.slice(0, 2).toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-extrabold text-zinc-900 truncate">{child.parentName}</p>
+              <div className="flex items-center gap-1.5 text-xs text-zinc-500 font-medium mt-0.5">
+                <Mail className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span className="truncate">{child.parentEmail || "No email available"}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-2">
+            <p className="text-[11px] text-zinc-400 font-medium">
+              Profile registered and managed in Parent Space.
+            </p>
+            <button
+              onClick={() => router.push(`/admin/parents/${child.parentId}`)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#C8225A] hover:bg-[#a61a48] text-white text-xs font-extrabold rounded-full transition-all cursor-pointer shadow-xs"
+            >
+              <span>Manage Parent</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
@@ -501,10 +478,75 @@ export default function ChildProfileDetailsPage() {
 
 function ChildDetailsSkeleton() {
   return (
-    <div className="min-h-full bg-[#F7F6FB] p-8 space-y-6 animate-pulse">
-      <div className="bg-white rounded-3xl p-6 h-28 bg-zinc-100" />
-      <div className="bg-white rounded-3xl p-6 h-40 bg-zinc-100" />
-      <div className="bg-white rounded-3xl p-6 h-64 bg-zinc-100" />
+    <div className="min-h-full bg-[#F7F6FB] p-4 sm:p-6 md:p-8 space-y-6 font-sans">
+      {/* Breadcrumb skeleton */}
+      <div className="flex items-center gap-2">
+        <div className="h-4 w-24 bg-zinc-200 rounded-md animate-pulse" />
+        <div className="h-3 w-3 bg-zinc-200 rounded animate-pulse" />
+        <div className="h-4 w-28 bg-zinc-200 rounded-md animate-pulse" />
+      </div>
+
+      {/* Header bar skeleton */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs animate-pulse">
+        <div className="flex items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-zinc-200 shrink-0" />
+          <div className="space-y-2">
+            <div className="h-6 w-44 bg-zinc-200 rounded-lg" />
+            <div className="h-4 w-32 bg-zinc-200 rounded-lg" />
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-32 bg-zinc-200 rounded-full" />
+          <div className="h-10 w-44 bg-zinc-200 rounded-full" />
+        </div>
+      </div>
+
+      {/* Milestone & Stage Information Grid skeleton */}
+      <div className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-5 animate-pulse">
+        <div className="h-5 w-56 bg-zinc-200 rounded-lg" />
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+          {[...Array(6)].map((_, i) => (
+            <div key={i} className="bg-[#F7F6FB] rounded-2xl p-4 space-y-2">
+              <div className="h-3 w-16 bg-zinc-200 rounded" />
+              <div className="h-5 w-24 bg-zinc-200 rounded" />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 2-column Stage & Parent section skeleton */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-pulse">
+        <div className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-4">
+          <div className="flex justify-between items-center pb-3 border-b border-zinc-100">
+            <div className="h-5 w-48 bg-zinc-200 rounded-lg" />
+            <div className="h-5 w-20 bg-zinc-200 rounded-full" />
+          </div>
+          <div className="h-4 w-full bg-zinc-200 rounded" />
+          <div className="h-4 w-3/4 bg-zinc-200 rounded" />
+          <div className="flex gap-2 pt-2">
+            <div className="h-7 w-28 bg-zinc-200 rounded-xl" />
+            <div className="h-7 w-32 bg-zinc-200 rounded-xl" />
+            <div className="h-7 w-24 bg-zinc-200 rounded-xl" />
+          </div>
+        </div>
+        <div className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-4">
+          <div className="flex justify-between items-center pb-3 border-b border-zinc-100">
+            <div className="h-5 w-40 bg-zinc-200 rounded-lg" />
+            <div className="h-5 w-24 bg-zinc-200 rounded-full" />
+          </div>
+          <div className="flex items-center gap-3 bg-[#F7F6FB] p-4 rounded-2xl">
+            <div className="w-12 h-12 rounded-xl bg-zinc-200 shrink-0" />
+            <div className="space-y-2 flex-1">
+              <div className="h-4 w-36 bg-zinc-200 rounded" />
+              <div className="h-3 w-48 bg-zinc-200 rounded" />
+            </div>
+          </div>
+          <div className="flex justify-between items-center pt-2">
+            <div className="h-3 w-48 bg-zinc-200 rounded" />
+            <div className="h-9 w-32 bg-zinc-200 rounded-full" />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

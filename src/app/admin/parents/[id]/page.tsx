@@ -31,6 +31,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { ToastContainer, ToastItem } from "@/components/Toast";
+import { getAdminParentById, updateAdminParentStatus } from "@/lib/api";
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 
@@ -39,20 +40,10 @@ export interface ChildProfile {
   name: string;
   age: string;
   stage: string;
-  bentiFrequency: "Daily" | "Weekly";
   lastUpdate: string;
   avatarBg: string;
   avatarText: string;
   avatarInitials: string;
-}
-
-export interface BentiUpdateItem {
-  id: string;
-  category: string;
-  childName: string;
-  preview: string;
-  date: string;
-  status: "Delivered" | "Scheduled" | "Failed";
 }
 
 export interface CircleDiscussionItem {
@@ -67,7 +58,7 @@ export interface ActivityTimelineItem {
   id: string;
   date: string;
   title: string;
-  type: "update" | "circle" | "account";
+  type: "circle" | "account";
 }
 
 export interface ParentDetail {
@@ -82,13 +73,6 @@ export interface ParentDetail {
   avatarColorBg: string;
   avatarColorText: string;
 
-  // Benti Settings
-  bentiFrequency: "Daily" | "Weekly";
-  preferredTime: string;
-  bentiStatus: "Active" | "Paused";
-  lastBentiUpdate: string;
-  nextBentiUpdate: string;
-
   // Stats
   discussionsCount: number;
   repliesCount: number;
@@ -96,7 +80,6 @@ export interface ParentDetail {
 
   // Linked Entities
   children: ChildProfile[];
-  recentUpdates: BentiUpdateItem[];
   recentDiscussions: CircleDiscussionItem[];
   recentActivityTimeline: ActivityTimelineItem[];
 }
@@ -115,11 +98,6 @@ const PARENT_DATABASE: Record<string, ParentDetail> = {
     avatarInitials: "SJ",
     avatarColorBg: "bg-[#FFF0F2]",
     avatarColorText: "text-[#C8225A]",
-    bentiFrequency: "Weekly",
-    preferredTime: "7:00 PM",
-    bentiStatus: "Active",
-    lastBentiUpdate: "September 23, 2026",
-    nextBentiUpdate: "September 30, 2026",
     discussionsCount: 4,
     repliesCount: 18,
     lastCircleActivityTime: "2 hours ago",
@@ -129,7 +107,6 @@ const PARENT_DATABASE: Record<string, ParentDetail> = {
         name: "Amara Johnson",
         age: "3 years, 4 months",
         stage: "Early Childhood",
-        bentiFrequency: "Weekly",
         lastUpdate: "Sep 23, 2026",
         avatarBg: "bg-purple-100",
         avatarText: "text-purple-700",
@@ -140,37 +117,10 @@ const PARENT_DATABASE: Record<string, ParentDetail> = {
         name: "Daniel Johnson",
         age: "8 months",
         stage: "Infant",
-        bentiFrequency: "Weekly",
         lastUpdate: "Sep 23, 2026",
         avatarBg: "bg-blue-100",
         avatarText: "text-[#2B7ED4]",
         avatarInitials: "DJ",
-      },
-    ],
-    recentUpdates: [
-      {
-        id: "up-1",
-        category: "Growth & Development",
-        childName: "Amara — 3 years, 4 months",
-        preview: "At this stage, children are continuing to develop fine motor skills, curiosity, and imaginative storytelling...",
-        date: "September 23, 2026",
-        status: "Delivered",
-      },
-      {
-        id: "up-2",
-        category: "Faith at Home",
-        childName: "Amara — 3 years, 4 months",
-        preview: "Today's family activity focuses on gratitude and simple bedtime prayers to build early faith routines...",
-        date: "September 20, 2026",
-        status: "Delivered",
-      },
-      {
-        id: "up-3",
-        category: "Infant Care & Milestones",
-        childName: "Daniel — 8 months",
-        preview: "Your baby is exploring textures and babbling new sound combinations during play time...",
-        date: "September 18, 2026",
-        status: "Delivered",
       },
     ],
     recentDiscussions: [
@@ -199,30 +149,18 @@ const PARENT_DATABASE: Record<string, ParentDetail> = {
     recentActivityTimeline: [
       {
         id: "act-1",
-        date: "September 24, 2026",
-        title: "Benti update scheduled for next delivery cycle",
-        type: "update",
-      },
-      {
-        id: "act-2",
-        date: "September 23, 2026",
-        title: "Benti update 'Growth & Development' delivered to mobile app",
-        type: "update",
-      },
-      {
-        id: "act-3",
         date: "September 22, 2026",
         title: "Replied to a Benti Circle discussion: 'Bedtime routines'",
         type: "circle",
       },
       {
-        id: "act-4",
+        id: "act-2",
         date: "September 20, 2026",
         title: "Created a new Benti Circle discussion: 'Bedtime prayer habits'",
         type: "circle",
       },
       {
-        id: "act-5",
+        id: "act-3",
         date: "September 12, 2026",
         title: "Activated Parent Space account via Bentlab Kids TV app",
         type: "account",
@@ -241,11 +179,6 @@ const PARENT_DATABASE: Record<string, ParentDetail> = {
     avatarInitials: "DW",
     avatarColorBg: "bg-blue-50",
     avatarColorText: "text-[#2B7ED4]",
-    bentiFrequency: "Daily",
-    preferredTime: "8:00 AM",
-    bentiStatus: "Active",
-    lastBentiUpdate: "September 24, 2026",
-    nextBentiUpdate: "September 25, 2026",
     discussionsCount: 2,
     repliesCount: 9,
     lastCircleActivityTime: "5 hours ago",
@@ -255,21 +188,10 @@ const PARENT_DATABASE: Record<string, ParentDetail> = {
         name: "Ethan Williams",
         age: "2 years",
         stage: "Toddler",
-        bentiFrequency: "Daily",
         lastUpdate: "Sep 24, 2026",
         avatarBg: "bg-amber-100",
         avatarText: "text-amber-700",
         avatarInitials: "EW",
-      },
-    ],
-    recentUpdates: [
-      {
-        id: "up-4",
-        category: "Language & Words",
-        childName: "Ethan — 2 years",
-        preview: "Toddlers love repeating rhythm and simple words during daily storytime...",
-        date: "September 24, 2026",
-        status: "Delivered",
       },
     ],
     recentDiscussions: [
@@ -283,13 +205,13 @@ const PARENT_DATABASE: Record<string, ParentDetail> = {
     ],
     recentActivityTimeline: [
       {
-        id: "act-6",
-        date: "September 24, 2026",
-        title: "Daily Benti update delivered",
-        type: "update",
+        id: "act-4",
+        date: "September 20, 2026",
+        title: "Participated in Benti Circle discussion",
+        type: "circle",
       },
       {
-        id: "act-7",
+        id: "act-5",
         date: "September 14, 2026",
         title: "Activated Parent Space account",
         type: "account",
@@ -334,18 +256,75 @@ export default function ParentDetailsPage() {
 
   // Load Parent Data
   useEffect(() => {
+    let isMounted = true;
     setIsLoading(true);
-    const timer = setTimeout(() => {
-      const found = PARENT_DATABASE[rawId] || {
-        ...FALLBACK_PARENT,
-        id: rawId,
-        parentIdFormatted: rawId.startsWith("PARENT-") ? rawId : `PARENT-${rawId.slice(0, 5).toUpperCase()}`,
-      };
-      setParent(found);
-      setIsLoading(false);
-    }, 400);
 
-    return () => clearTimeout(timer);
+    async function loadData() {
+      try {
+        const res = await getAdminParentById(rawId);
+        if (isMounted && res && res.success && res.data) {
+          const d = res.data;
+          const mappedChildren = (d.children || []).map((c: any) => ({
+            id: c.id,
+            name: c.name || c.nickname || "Child",
+            age: c.age || "Unknown",
+            stage: c.stage ? c.stage.charAt(0) + c.stage.slice(1).toLowerCase().replace(/_/g, " ") : "Toddler",
+            lastUpdate: c.updatedAt ? new Date(c.updatedAt).toLocaleDateString() : "Recent",
+            avatarBg: "bg-purple-100",
+            avatarText: "text-purple-700",
+            avatarInitials: ((c.name || c.nickname || "C").slice(0, 2)).toUpperCase(),
+          }));
+
+          const mappedDiscussions = (d.recentDiscussions || []).map((item: any) => ({
+            id: item.id,
+            title: item.title,
+            repliesCount: item.replyCount || 0,
+            status: "Active" as const,
+            lastActivity: item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "Recently",
+          }));
+
+          const mappedDetail: ParentDetail = {
+            id: d.id,
+            parentIdFormatted: d.id.startsWith("PARENT-") ? d.id : `PARENT-${d.id.slice(0, 5).toUpperCase()}`,
+            name: d.displayName || d.name || "Parent",
+            email: d.email,
+            phone: d.phone || "+234 800 000 0000",
+            joinedAt: d.joinedAt ? new Date(d.joinedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "Recently",
+            status: d.status === "SUSPENDED" ? "Suspended" : "Active",
+            avatarInitials: ((d.displayName || d.name || "P").slice(0, 2)).toUpperCase(),
+            avatarColorBg: "bg-[#FFF0F2]",
+            avatarColorText: "text-[#C8225A]",
+            discussionsCount: d.counts?.discussions ?? mappedDiscussions.length,
+            repliesCount: d.counts?.replies ?? 0,
+            lastCircleActivityTime: d.lastForumActivityAt ? new Date(d.lastForumActivityAt).toLocaleDateString() : "None yet",
+            children: mappedChildren.length > 0 ? mappedChildren : (PARENT_DATABASE[rawId]?.children || []),
+            recentDiscussions: mappedDiscussions.length > 0 ? mappedDiscussions : (PARENT_DATABASE[rawId]?.recentDiscussions || []),
+            recentActivityTimeline: PARENT_DATABASE[rawId]?.recentActivityTimeline || [],
+          };
+
+          setParent(mappedDetail);
+          setIsLoading(false);
+          return;
+        }
+      } catch (err: any) {
+        console.warn("Backend lookup failed, using local database fallback:", err?.message || err);
+      }
+
+      if (isMounted) {
+        const found = PARENT_DATABASE[rawId] || {
+          ...FALLBACK_PARENT,
+          id: rawId,
+          parentIdFormatted: rawId.startsWith("PARENT-") ? rawId : `PARENT-${rawId.slice(0, 5).toUpperCase()}`,
+        };
+        setParent(found);
+        setIsLoading(false);
+      }
+    }
+
+    loadData();
+    return () => {
+      isMounted = false;
+    };
   }, [rawId]);
 
   // Click Outside Handler for More Dropdown
@@ -372,10 +351,18 @@ export default function ParentDetailsPage() {
   }, []);
 
   // Action Handlers
-  const handleToggleSuspend = () => {
+  const handleToggleSuspend = async () => {
     if (!parent) return;
 
     const nextStatus = parent.status === "Active" ? "Suspended" : "Active";
+    const apiStatus = nextStatus === "Suspended" ? "SUSPENDED" : "ACTIVE";
+
+    try {
+      await updateAdminParentStatus(parent.id, apiStatus);
+    } catch (err: any) {
+      console.warn("Backend parent status update failed:", err?.message || err);
+    }
+
     setParent((prev) => (prev ? { ...prev, status: nextStatus } : null));
 
     if (nextStatus === "Suspended") {
@@ -523,17 +510,23 @@ export default function ParentDetailsPage() {
           </div>
         </div>
 
-        {/* Card 2: Benti Updates */}
+        {/* Card 2: Account Status */}
         <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-3 hover:shadow-md transition-shadow">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#2B7ED4] shrink-0">
-              <Bell className="w-5 h-5" />
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                isSuspended ? "bg-rose-50 text-[#C8225A]" : "bg-emerald-50 text-[#3DAA5C]"
+              }`}
+            >
+              <Shield className="w-5 h-5" />
             </div>
-            <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Benti Updates</span>
+            <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Account Status</span>
           </div>
           <div>
-            <p className="text-3xl font-black text-zinc-900">{parent.bentiFrequency}</p>
-            <p className="text-xs text-[#2B7ED4] font-semibold mt-1">frequency setting</p>
+            <p className={`text-3xl font-black ${isSuspended ? "text-[#C8225A]" : "text-[#3DAA5C]"}`}>
+              {parent.status}
+            </p>
+            <p className="text-xs text-zinc-400 font-medium mt-1">Parent Space access</p>
           </div>
         </div>
 
@@ -626,54 +619,7 @@ export default function ParentDetailsPage() {
             </div>
           </div>
 
-          {/* Card B: Benti Settings */}
-          <div className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-5">
-            <div>
-              <h2 className="text-base font-extrabold text-zinc-900">Benti</h2>
-              <p className="text-xs font-semibold text-zinc-400 mt-0.5">Personalized updates for this parent.</p>
-            </div>
-
-            <div className="space-y-3 text-xs divide-y divide-zinc-50">
-              <div className="flex items-center justify-between pt-1">
-                <span className="font-bold text-zinc-500">Update Frequency</span>
-                <span className="font-extrabold text-zinc-900 px-2.5 py-1 bg-blue-50 text-[#2B7ED4] rounded-full text-[11px]">
-                  {parent.bentiFrequency}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between pt-3">
-                <span className="font-bold text-zinc-500">Preferred Time</span>
-                <span className="font-extrabold text-zinc-800">{parent.preferredTime}</span>
-              </div>
-
-              <div className="flex items-center justify-between pt-3">
-                <span className="font-bold text-zinc-500">Status</span>
-                <span className="font-extrabold text-[#3DAA5C]">{parent.bentiStatus}</span>
-              </div>
-
-              <div className="flex items-center justify-between pt-3">
-                <span className="font-bold text-zinc-500">Last Update</span>
-                <span className="font-semibold text-zinc-700">{parent.lastBentiUpdate}</span>
-              </div>
-
-              <div className="flex items-center justify-between pt-3">
-                <span className="font-bold text-zinc-500">Next Update</span>
-                <span className="font-semibold text-zinc-700">{parent.nextBentiUpdate}</span>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-zinc-100">
-              <button
-                onClick={() => router.push(`/admin/benti-updates?parent_id=${parent.id}`)}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-full border border-zinc-200 text-xs font-extrabold text-zinc-700 hover:bg-[#FFF0F2] hover:text-[#C8225A] hover:border-[#C8225A]/30 transition-all cursor-pointer"
-              >
-                <span>View Benti Updates</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Card C: Account Status */}
+          {/* Card B: Account Status & Actions */}
           <div className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-4">
             <h2 className="text-base font-extrabold text-zinc-900 border-b border-zinc-100 pb-3">
               Account Status
@@ -762,13 +708,7 @@ export default function ParentDetailsPage() {
                         <span className="font-extrabold text-zinc-800">{child.stage}</span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-zinc-400">Benti:</span>
-                        <span className="font-extrabold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md text-[11px]">
-                          {child.bentiFrequency}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-zinc-400">Last Update:</span>
+                        <span className="font-semibold text-zinc-400">Last Active:</span>
                         <span className="font-medium text-zinc-600">{child.lastUpdate}</span>
                       </div>
                     </div>
@@ -785,65 +725,7 @@ export default function ParentDetailsPage() {
             )}
           </div>
 
-          {/* Card 2: Recent Benti Updates */}
-          <div className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-5">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-              <div>
-                <h2 className="text-base font-extrabold text-zinc-900">Recent Benti Updates</h2>
-                <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-                  Latest updates generated and delivered for this parent.
-                </p>
-              </div>
-              <button
-                onClick={() => router.push(`/admin/benti-updates?parent_id=${parent.id}`)}
-                className="text-xs font-extrabold text-[#C8225A] hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <span>View All Updates</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {parent.recentUpdates.length === 0 ? (
-              <div className="p-8 text-center space-y-2 border border-dashed border-zinc-200 rounded-2xl">
-                <Bell className="w-8 h-8 text-zinc-300 mx-auto" />
-                <p className="text-sm font-extrabold text-zinc-700">No Benti updates yet</p>
-                <p className="text-xs text-zinc-400 font-medium">
-                  Updates from Benti will appear here once they are generated and delivered.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {parent.recentUpdates.map((update) => (
-                  <div
-                    key={update.id}
-                    className="p-4 rounded-2xl bg-[#F7F6FB] border border-zinc-100 hover:border-blue-200 transition-colors space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-0.5 bg-blue-50 text-[#2B7ED4] font-extrabold text-[11px] rounded-full">
-                          {update.category}
-                        </span>
-                        <span className="text-xs font-bold text-zinc-600">{update.childName}</span>
-                      </div>
-                      <span className="px-2 py-0.5 bg-emerald-50 text-[#3DAA5C] text-[10px] font-extrabold rounded-md">
-                        {update.status}
-                      </span>
-                    </div>
-
-                    <p className="text-xs font-medium text-zinc-700 leading-relaxed italic">
-                      "{update.preview}"
-                    </p>
-
-                    <div className="text-[11px] font-semibold text-zinc-400 pt-1">
-                      {update.date}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Card 3: Benti Circle Activity */}
+          {/* Card 2: Benti Circle Activity */}
           <div className="bg-white rounded-3xl p-6 border border-zinc-100 shadow-xs space-y-5">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
               <div>
@@ -965,7 +847,7 @@ export default function ParentDetailsPage() {
             <p className="text-xs text-zinc-600 font-medium leading-relaxed">
               {isSuspended
                 ? `Reactivate ${parent.name} and restore access to the Parent Space?`
-                : "Suspending this parent will restrict access to the Parent Space. Their children, existing discussions and Benti history will remain unchanged."}
+                : "Suspending this parent will restrict access to the Parent Space. Their child profiles and existing discussions will remain unchanged."}
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-zinc-100">
@@ -995,41 +877,95 @@ export default function ParentDetailsPage() {
 
 function ParentDetailsSkeleton() {
   return (
-    <div className="min-h-full bg-[#F7F6FB] p-8 space-y-6 animate-pulse">
+    <div className="min-h-full bg-[#F7F6FB] p-4 sm:p-6 md:p-8 space-y-6 animate-pulse">
+      {/* Breadcrumb Skeleton */}
+      <div className="flex items-center gap-2">
+        <div className="h-3 bg-zinc-200 rounded w-16" />
+        <div className="h-3 bg-zinc-200 rounded w-3" />
+        <div className="h-3 bg-zinc-200 rounded w-28" />
+      </div>
+
       {/* Header Skeleton */}
-      <div className="bg-white rounded-3xl p-6 space-y-4">
-        <div className="h-4 bg-zinc-200 rounded w-24" />
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-zinc-200" />
-            <div className="space-y-2">
-              <div className="h-6 bg-zinc-200 rounded w-44" />
-              <div className="h-3 bg-zinc-100 rounded w-32" />
-            </div>
+      <div className="bg-white rounded-3xl p-6 border border-zinc-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-zinc-200 shrink-0" />
+          <div className="space-y-2">
+            <div className="h-7 bg-zinc-200 rounded w-48" />
+            <div className="h-3.5 bg-zinc-100 rounded w-36" />
           </div>
-          <div className="w-32 h-10 bg-zinc-200 rounded-full" />
         </div>
+        <div className="w-36 h-10 bg-zinc-200 rounded-full" />
       </div>
 
       {/* Stat Cards Skeleton */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[...Array(4)].map((_, i) => (
-          <div key={i} className="bg-white rounded-2xl p-5 space-y-3">
-            <div className="w-8 h-8 rounded-xl bg-zinc-200" />
-            <div className="h-7 bg-zinc-200 rounded w-16" />
+          <div key={i} className="bg-white rounded-2xl p-5 border border-zinc-100 space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-zinc-200 shrink-0" />
+              <div className="h-3.5 bg-zinc-200 rounded w-20" />
+            </div>
+            <div className="space-y-1.5 pt-1">
+              <div className="h-7 bg-zinc-200 rounded w-14" />
+              <div className="h-3 bg-zinc-100 rounded w-24" />
+            </div>
           </div>
         ))}
       </div>
 
       {/* Two Column Skeleton */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Column (4 cols) */}
         <div className="lg:col-span-4 space-y-6">
-          <div className="bg-white rounded-3xl p-6 h-64 bg-zinc-100" />
-          <div className="bg-white rounded-3xl p-6 h-48 bg-zinc-100" />
+          <div className="bg-white rounded-3xl p-6 border border-zinc-100 space-y-4">
+            <div className="h-4 bg-zinc-200 rounded w-32 border-b border-zinc-100 pb-3" />
+            <div className="space-y-3">
+              {[...Array(5)].map((_, i) => (
+                <div key={i} className="space-y-1">
+                  <div className="h-2.5 bg-zinc-100 rounded w-16" />
+                  <div className="h-3.5 bg-zinc-200 rounded w-36" />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-3xl p-6 border border-zinc-100 space-y-4">
+            <div className="h-4 bg-zinc-200 rounded w-28" />
+            <div className="h-3 bg-zinc-100 rounded w-full" />
+            <div className="h-10 bg-zinc-200 rounded-full w-full" />
+          </div>
         </div>
+
+        {/* Right Column (8 cols) */}
         <div className="lg:col-span-8 space-y-6">
-          <div className="bg-white rounded-3xl p-6 h-64 bg-zinc-100" />
-          <div className="bg-white rounded-3xl p-6 h-64 bg-zinc-100" />
+          <div className="bg-white rounded-3xl p-6 border border-zinc-100 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
+              <div className="h-4 bg-zinc-200 rounded w-28" />
+              <div className="h-3 bg-zinc-200 rounded w-20" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {[...Array(2)].map((_, i) => (
+                <div key={i} className="bg-[#F7F6FB] rounded-2xl p-5 space-y-4 border border-zinc-100">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-zinc-200 shrink-0" />
+                    <div className="space-y-1.5 flex-1">
+                      <div className="h-4 bg-zinc-200 rounded w-24" />
+                      <div className="h-3 bg-zinc-100 rounded w-16" />
+                    </div>
+                  </div>
+                  <div className="h-8 bg-zinc-200 rounded-xl w-full" />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-3xl p-6 border border-zinc-100 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
+              <div className="h-4 bg-zinc-200 rounded w-36" />
+              <div className="h-3 bg-zinc-200 rounded w-24" />
+            </div>
+            <div className="h-20 bg-[#F7F6FB] rounded-2xl" />
+          </div>
         </div>
       </div>
     </div>

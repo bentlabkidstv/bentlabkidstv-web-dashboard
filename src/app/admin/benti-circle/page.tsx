@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, Suspense } from "react";
+import React, { useState, useEffect, useMemo, useCallback, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -24,8 +24,21 @@ import {
   Clock,
   Shield,
   Filter,
+  Pin,
+  Trash2,
+  Loader2,
+  Tag,
 } from "lucide-react";
 import { ToastContainer, ToastItem } from "@/components/Toast";
+import {
+  getAdminForumPosts,
+  getAdminForumCategories,
+  setAdminForumPostLocked,
+  setAdminForumPostPinned,
+  deleteForumPost,
+  AdminForumPost,
+  AdminForumCategory,
+} from "@/lib/api";
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 
@@ -33,7 +46,8 @@ export interface DiscussionThread {
   id: string;
   title: string;
   excerpt: string;
-  category: "Bedtime & Prayers" | "Toddler Devotions" | "Parenting Tips" | "General Discussion" | "Bible Stories";
+  category: string;
+  categoryId?: string;
   authorId: string;
   authorName: string;
   authorEmail: string;
@@ -42,6 +56,8 @@ export interface DiscussionThread {
   authorInitials: string;
   repliesCount: number;
   status: "Active" | "Closed" | "Reported";
+  isLocked: boolean;
+  isPinned: boolean;
   createdAt: string;
   lastActivity: string;
   likesCount: number;
@@ -60,156 +76,64 @@ export interface AuthorReply {
   status: "Active" | "Reported";
 }
 
-// ─── Sample Database ──────────────────────────────────────────────────────────
+function formatRelativeTime(dateStr?: string | null): string {
+  if (!dateStr) return "Recently";
+  try {
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
 
-const SAMPLE_DISCUSSIONS: DiscussionThread[] = [
-  {
-    id: "disc-101",
-    title: "How do you encourage your child to pray before bedtime?",
-    excerpt: "We've been struggling to keep our 3-year-old focused during evening prayers. Any creative tips or routines that worked for your family?",
-    category: "Bedtime & Prayers",
-    authorId: "parent-1",
-    authorName: "Sarah Johnson",
-    authorEmail: "sarah.johnson@email.com",
-    authorAvatarBg: "bg-[#FFF0F2]",
-    authorAvatarText: "text-[#C8225A]",
-    authorInitials: "SJ",
-    repliesCount: 12,
-    status: "Active",
-    createdAt: "Sep 20, 2026",
-    lastActivity: "3 hours ago",
-    likesCount: 18,
-  },
-  {
-    id: "disc-102",
-    title: "Bible activities for toddlers under 3 years?",
-    excerpt: "Looking for short hands-on craft activities that introduce basic Bible stories to toddlers without overwhelming them.",
-    category: "Toddler Devotions",
-    authorId: "parent-1",
-    authorName: "Sarah Johnson",
-    authorEmail: "sarah.johnson@email.com",
-    authorAvatarBg: "bg-[#FFF0F2]",
-    authorAvatarText: "text-[#C8225A]",
-    authorInitials: "SJ",
-    repliesCount: 8,
-    status: "Closed",
-    createdAt: "Sep 15, 2026",
-    lastActivity: "Yesterday",
-    likesCount: 14,
-  },
-  {
-    id: "disc-103",
-    title: "Activities for a 4-year-old during weekend travel?",
-    excerpt: "Traveling by car with a preschooler — what audio Bible stories or quiet games do you recommend for long trips?",
-    category: "Parenting Tips",
-    authorId: "parent-1",
-    authorName: "Sarah Johnson",
-    authorEmail: "sarah.johnson@email.com",
-    authorAvatarBg: "bg-[#FFF0F2]",
-    authorAvatarText: "text-[#C8225A]",
-    authorInitials: "SJ",
-    repliesCount: 6,
-    status: "Closed",
-    createdAt: "Sep 12, 2026",
-    lastActivity: "3 days ago",
-    likesCount: 9,
-  },
-  {
-    id: "disc-104",
-    title: "Favorite Bentlab Kids TV episodes for morning routines",
-    excerpt: "Share which animated Bible episodes your kids love watching while getting ready for preschool in the morning!",
-    category: "Bible Stories",
-    authorId: "parent-1",
-    authorName: "Sarah Johnson",
-    authorEmail: "sarah.johnson@email.com",
-    authorAvatarBg: "bg-[#FFF0F2]",
-    authorAvatarText: "text-[#C8225A]",
-    authorInitials: "SJ",
-    repliesCount: 4,
-    status: "Active",
-    createdAt: "Sep 08, 2026",
-    lastActivity: "5 days ago",
-    likesCount: 11,
-  },
-  {
-    id: "disc-201",
-    title: "Managing screen time for toddlers during weekends",
-    excerpt: "How do you balance educational app time with outdoor play on Saturdays?",
-    category: "Parenting Tips",
-    authorId: "parent-2",
-    authorName: "David Williams",
-    authorEmail: "david.williams@email.com",
-    authorAvatarBg: "bg-blue-50",
-    authorAvatarText: "text-[#2B7ED4]",
-    authorInitials: "DW",
-    repliesCount: 5,
-    status: "Active",
-    createdAt: "Sep 22, 2026",
-    lastActivity: "5 hours ago",
-    likesCount: 8,
-  },
-  {
-    id: "disc-301",
-    title: "Teaching young kids about sharing and kindness",
-    excerpt: "What simple Bible verses do you use to talk about kindness when siblings argue?",
-    category: "General Discussion",
-    authorId: "parent-3",
-    authorName: "Grace Okafor",
-    authorEmail: "grace.okafor@email.com",
-    authorAvatarBg: "bg-emerald-50",
-    authorAvatarText: "text-[#3DAA5C]",
-    authorInitials: "GO",
-    repliesCount: 15,
-    status: "Active",
-    createdAt: "Sep 18, 2026",
-    lastActivity: "1 day ago",
-    likesCount: 22,
-  },
-  {
-    id: "disc-401",
-    title: "[Reported] Concerns regarding third-party external links",
-    excerpt: "This thread contains unverified external links posted in community comments.",
-    category: "General Discussion",
-    authorId: "parent-6",
-    authorName: "Daniel Peters",
-    authorEmail: "daniel.peters@email.com",
-    authorAvatarBg: "bg-rose-50",
-    authorAvatarText: "text-rose-700",
-    authorInitials: "DP",
-    repliesCount: 2,
-    status: "Reported",
-    createdAt: "Sep 21, 2026",
-    lastActivity: "2 days ago",
-    likesCount: 1,
-  },
-];
+    if (isNaN(diffSec) || diffSec < 0) return "Recently";
+    if (diffSec < 60) return "Just now";
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    if (diffSec < 172800) return "Yesterday";
+    if (diffSec < 604800) return `${Math.floor(diffSec / 86400)}d ago`;
 
-const SAMPLE_REPLIES: AuthorReply[] = [
-  {
-    id: "rep-101",
-    discussionId: "disc-201",
-    discussionTitle: "Managing screen time for toddlers during weekends",
-    replyText: "We set a 20-minute timer for Bentlab videos after morning breakfast, and then transition to outdoor garden play!",
-    authorId: "parent-1",
-    authorName: "Sarah Johnson",
-    authorEmail: "sarah.johnson@email.com",
-    createdAt: "Sep 22, 2026 at 10:15 AM",
-    likesCount: 4,
-    status: "Active",
-  },
-  {
-    id: "rep-102",
-    discussionId: "disc-301",
-    discussionTitle: "Teaching young kids about sharing and kindness",
-    replyText: "We sing Ephesians 4:32 ('Be kind to one another') during toy sharing time and it works wonderfully for our 3-year-old.",
-    authorId: "parent-1",
-    authorName: "Sarah Johnson",
-    authorEmail: "sarah.johnson@email.com",
-    createdAt: "Sep 19, 2026 at 4:20 PM",
-    likesCount: 7,
-    status: "Active",
-  },
-];
+    return date.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  } catch {
+    return "Recently";
+  }
+}
+
+function mapApiPostToThread(p: AdminForumPost): DiscussionThread {
+  const authorName =
+    p.author?.displayName ||
+    p.author?.user?.name ||
+    (p.author?.user?.email ? p.author.user.email.split("@")[0] : "Parent");
+
+  const initials = authorName
+    .split(" ")
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "P";
+
+  return {
+    id: p.id,
+    title: p.title || "Untitled Discussion",
+    excerpt: p.content ? (p.content.length > 120 ? p.content.slice(0, 120) + "..." : p.content) : "No description provided.",
+    category: p.category?.name || "General Parenting",
+    categoryId: p.categoryId,
+    authorId: p.authorId || p.author?.id || "",
+    authorName,
+    authorEmail: p.author?.user?.email || "",
+    authorAvatarBg: "bg-[#FFF0F2]",
+    authorAvatarText: "text-[#C8225A]",
+    authorInitials: initials,
+    repliesCount: p.replyCount ?? 0,
+    status: p.isLocked ? "Closed" : "Active",
+    isLocked: Boolean(p.isLocked),
+    isPinned: Boolean(p.isPinned),
+    createdAt: p.createdAt ? new Date(p.createdAt).toLocaleDateString() : "Recently",
+    lastActivity: formatRelativeTime(p.updatedAt || p.createdAt),
+    likesCount: p.likeCount ?? 0,
+  };
+}
 
 // ─── Inner Content Component ──────────────────────────────────────────────────
 
@@ -219,17 +143,18 @@ function BentiCircleContent() {
   const authorIdParam = searchParams.get("author_id") || searchParams.get("parent");
 
   // State
-  const [threads, setThreads] = useState<DiscussionThread[]>(SAMPLE_DISCUSSIONS);
-  const [replies, setReplies] = useState<AuthorReply[]>(SAMPLE_REPLIES);
+  const [threads, setThreads] = useState<DiscussionThread[]>([]);
+  const [categories, setCategories] = useState<AdminForumCategory[]>([]);
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("all");
+  const [loading, setLoading] = useState<boolean>(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [tabFilter, setTabFilter] = useState<"All" | "Active" | "Closed" | "Reported">("All");
-  
-  // Moderation Audit Mode: "discussions" vs "replies"
-  const [authorViewMode, setAuthorViewMode] = useState<"discussions" | "replies">("discussions");
-  
+
+  // Pagination
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
-  const [selectedThreadModal, setSelectedThreadModal] = useState<DiscussionThread | null>(null);
+  const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -245,6 +170,40 @@ function BentiCircleContent() {
   const removeToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
+
+  // Load backend discussions & categories
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setFetchError(null);
+    try {
+      const [catsRes, postsRes] = await Promise.all([
+        getAdminForumCategories().catch(() => ({ data: [] })),
+        getAdminForumPosts({
+          categoryId: selectedCategoryFilter !== "all" ? selectedCategoryFilter : undefined,
+        }),
+      ]);
+
+      if (catsRes && Array.isArray(catsRes.data)) {
+        setCategories(catsRes.data);
+      }
+
+      if (postsRes && Array.isArray(postsRes.data)) {
+        const mapped = postsRes.data.map(mapApiPostToThread);
+        setThreads(mapped);
+      } else {
+        setThreads([]);
+      }
+    } catch (err: any) {
+      console.error("[BentiCircle] load error:", err);
+      setFetchError(err?.message || "Failed to load discussions from backend.");
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedCategoryFilter]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   // Author Info Lookup
   const filteredAuthorInfo = useMemo(() => {
@@ -280,7 +239,7 @@ function BentiCircleContent() {
     addToast("info", "Cleared author filter.");
   };
 
-  // Recalculated Tab Counts (specifically for the filtered author if author_id is present)
+  // Recalculated Tab Counts
   const baseAuthorThreads = useMemo(() => {
     if (!authorIdParam) return threads;
     return threads.filter(
@@ -300,11 +259,18 @@ function BentiCircleContent() {
     };
   }, [baseAuthorThreads]);
 
-  // Filtered Threads / Replies List
+  // Filtered Threads List
   const filteredThreads = useMemo(() => {
     return baseAuthorThreads.filter((t) => {
       // Tab Filter
       if (tabFilter !== "All" && t.status !== tabFilter) return false;
+
+      // Category Filter (if selected)
+      if (selectedCategoryFilter !== "all") {
+        if (t.categoryId !== selectedCategoryFilter && t.category !== selectedCategoryFilter) {
+          return false;
+        }
+      }
 
       // Search Query
       if (searchQuery.trim()) {
@@ -320,17 +286,7 @@ function BentiCircleContent() {
 
       return true;
     });
-  }, [baseAuthorThreads, tabFilter, searchQuery]);
-
-  const filteredReplies = useMemo(() => {
-    if (!authorIdParam) return replies;
-    return replies.filter(
-      (r) =>
-        r.authorId === authorIdParam ||
-        r.authorName.toLowerCase().includes(authorIdParam.toLowerCase()) ||
-        r.authorId.toLowerCase() === authorIdParam.toLowerCase()
-    );
-  }, [replies, authorIdParam]);
+  }, [baseAuthorThreads, tabFilter, selectedCategoryFilter, searchQuery]);
 
   // Pagination
   const itemsPerPage = 10;
@@ -340,22 +296,79 @@ function BentiCircleContent() {
     return filteredThreads.slice(start, start + itemsPerPage);
   }, [filteredThreads, currentPage]);
 
-  // Thread Actions
-  const handleToggleLock = (threadId: string) => {
+  // Toggle Lock/Unlock Discussion
+  const handleToggleLock = async (threadId: string) => {
     const target = threads.find((t) => t.id === threadId);
     if (!target) return;
 
-    const nextStatus = target.status === "Closed" ? "Active" : "Closed";
+    const nextLocked = !target.isLocked;
+    const nextStatus = nextLocked ? "Closed" : "Active";
+
+    // Optimistic UI update
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === threadId ? { ...t, isLocked: nextLocked, status: nextStatus } : t
+      )
+    );
+
+    try {
+      await setAdminForumPostLocked(threadId, nextLocked);
+      addToast(
+        nextLocked ? "info" : "success",
+        `Discussion "${target.title}" is now ${nextLocked ? "locked" : "unlocked"}.`
+      );
+    } catch (err: any) {
+      console.error("[BentiCircle] toggle lock error:", err);
+      // Revert on error
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId ? { ...t, isLocked: target.isLocked, status: target.status } : t
+        )
+      );
+      addToast("error", err?.message || "Failed to update discussion lock status.");
+    }
+  };
+
+  // Toggle Pin/Unpin Discussion
+  const handleTogglePin = async (threadId: string) => {
+    const target = threads.find((t) => t.id === threadId);
+    if (!target) return;
+
+    const nextPinned = !target.isPinned;
 
     setThreads((prev) =>
-      prev.map((t) => (t.id === threadId ? { ...t, status: nextStatus } : t))
+      prev.map((t) => (t.id === threadId ? { ...t, isPinned: nextPinned } : t))
     );
 
-    addToast(
-      nextStatus === "Closed" ? "info" : "success",
-      `Thread "${target.title}" is now ${nextStatus.toLowerCase()}.`
-    );
-    setActiveMenuId(null);
+    try {
+      await setAdminForumPostPinned(threadId, nextPinned);
+      addToast(
+        "success",
+        `Discussion is now ${nextPinned ? "pinned to top" : "unpinned"}.`
+      );
+    } catch (err: any) {
+      console.error("[BentiCircle] toggle pin error:", err);
+      setThreads((prev) =>
+        prev.map((t) => (t.id === threadId ? { ...t, isPinned: target.isPinned } : t))
+      );
+      addToast("error", err?.message || "Failed to update discussion pin status.");
+    }
+  };
+
+  // Delete Discussion
+  const handleConfirmDelete = async () => {
+    if (!deletingThreadId) return;
+    const targetId = deletingThreadId;
+    try {
+      await deleteForumPost(targetId);
+      setThreads((prev) => prev.filter((t) => t.id !== targetId));
+      addToast("info", "Discussion deleted successfully.");
+    } catch (err: any) {
+      console.error("[BentiCircle] delete error:", err);
+      addToast("error", err?.message || "Failed to delete discussion.");
+    } finally {
+      setDeletingThreadId(null);
+    }
   };
 
   const getStatusBadge = (status: "Active" | "Closed" | "Reported") => {
@@ -398,7 +411,7 @@ function BentiCircleContent() {
           <>
             <span>Dashboard</span>
             <ChevronRight className="w-3.5 h-3.5 text-zinc-300" />
-            <span>Parent</span>
+            <span>Community</span>
             <ChevronRight className="w-3.5 h-3.5 text-zinc-300" />
             <span className="text-zinc-900 font-extrabold">Benti Circle</span>
           </>
@@ -410,40 +423,78 @@ function BentiCircleContent() {
         <div>
           <h1 className="text-3xl font-black text-zinc-900 tracking-tight">Benti Circle</h1>
           <p className="text-xs font-semibold text-zinc-500 mt-1">
-            Community discussions & moderation hub for Parent Space.
+            Community discussions & moderation hub synced with the backend.
           </p>
         </div>
 
-        {/* Search */}
-        <div className="relative w-full md:w-64">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-          <input
-            type="text"
-            placeholder="Search discussions & topics..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full bg-white border border-zinc-200 rounded-full pl-9 pr-8 py-2.5 text-xs font-semibold text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-[#C8225A] focus:ring-1 focus:ring-[#C8225A] transition-all shadow-xs"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 p-0.5 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+        <div className="flex items-center gap-3 flex-wrap">
+          {/* Quick link to Circle Categories */}
+          <Link
+            href="/admin/circle-categories"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white border border-zinc-200 text-zinc-700 hover:text-[#C8225A] hover:border-[#C8225A]/40 text-xs font-bold transition-all shadow-xs"
+          >
+            <Tag className="w-3.5 h-3.5 text-[#C8225A]" />
+            <span>Manage Categories ({categories.length})</span>
+          </Link>
+
+          {/* Refresh Button */}
+          <button
+            onClick={loadData}
+            title="Refresh Discussions"
+            className="p-2.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-600 transition-all cursor-pointer shadow-xs"
+          >
+            <RotateCcw className={`w-4 h-4 ${loading ? "animate-spin text-[#C8225A]" : ""}`} />
+          </button>
+
+          {/* Search Input */}
+          <div className="relative w-full md:w-64">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+            <input
+              type="text"
+              placeholder="Search discussions & topics..."
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full bg-white border border-zinc-200 rounded-full pl-9 pr-8 py-2.5 text-xs font-semibold text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-[#C8225A] focus:ring-1 focus:ring-[#C8225A] transition-all shadow-xs"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 p-0.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </header>
+
+      {/* Fetch Error Banner */}
+      {fetchError && (
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between text-xs text-amber-900 font-semibold">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Notice: {fetchError}</span>
+          </div>
+          <button
+            onClick={loadData}
+            className="px-3 py-1 bg-amber-600 text-white rounded-full text-[11px] font-bold hover:bg-amber-700"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* ── 1. AUTHOR SUMMARY BANNER / CHIP ── */}
       {authorIdParam && filteredAuthorInfo && (
         <div className="bg-white border border-[#C8225A]/20 rounded-3xl p-5 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className={`w-12 h-12 rounded-2xl ${filteredAuthorInfo.bg} ${filteredAuthorInfo.text} flex items-center justify-center font-black text-sm shrink-0 shadow-xs`}>
+              <div
+                className={`w-12 h-12 rounded-2xl ${filteredAuthorInfo.bg} ${filteredAuthorInfo.text} flex items-center justify-center font-black text-sm shrink-0 shadow-xs`}
+              >
                 {filteredAuthorInfo.initials}
               </div>
               <div>
@@ -470,33 +521,6 @@ function BentiCircleContent() {
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-
-          {/* ── 2. AUDIT TOGGLE: Discussions Started vs Replies Posted ── */}
-          <div className="flex items-center gap-2 pt-2 border-t border-zinc-100">
-            <button
-              onClick={() => setAuthorViewMode("discussions")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
-                authorViewMode === "discussions"
-                  ? "bg-[#C8225A] text-white shadow-xs"
-                  : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Discussions Started ({baseAuthorThreads.length})</span>
-            </button>
-
-            <button
-              onClick={() => setAuthorViewMode("replies")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
-                authorViewMode === "replies"
-                  ? "bg-[#C8225A] text-white shadow-xs"
-                  : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
-              }`}
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <span>Replies Posted ({filteredReplies.length})</span>
-            </button>
-          </div>
         </div>
       )}
 
@@ -505,330 +529,310 @@ function BentiCircleContent() {
         <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-2">
           <div className="flex items-center gap-2 text-zinc-400 text-xs font-bold uppercase tracking-wider">
             <MessageSquare className="w-4 h-4 text-[#C8225A]" />
-            <span>Discussions</span>
+            <span>Total Topics</span>
           </div>
-          <p className="text-3xl font-black text-zinc-900">{tabCounts.All}</p>
-          <p className="text-xs text-zinc-400 font-medium">total threads</p>
+          <p className="text-3xl font-black text-zinc-900">{loading ? "..." : tabCounts.All}</p>
+          <p className="text-xs text-zinc-400 font-medium">total live discussions</p>
         </div>
 
         <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-2">
           <div className="flex items-center gap-2 text-zinc-400 text-xs font-bold uppercase tracking-wider">
             <CheckCircle2 className="w-4 h-4 text-[#3DAA5C]" />
-            <span>Active Threads</span>
+            <span>Active Topics</span>
           </div>
-          <p className="text-3xl font-black text-zinc-900">{tabCounts.Active}</p>
+          <p className="text-3xl font-black text-zinc-900">{loading ? "..." : tabCounts.Active}</p>
           <p className="text-xs text-[#3DAA5C] font-semibold">open for responses</p>
         </div>
 
         <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-2">
           <div className="flex items-center gap-2 text-zinc-400 text-xs font-bold uppercase tracking-wider">
             <Lock className="w-4 h-4 text-zinc-500" />
-            <span>Closed Threads</span>
+            <span>Locked Topics</span>
           </div>
-          <p className="text-3xl font-black text-zinc-900">{tabCounts.Closed}</p>
-          <p className="text-xs text-zinc-400 font-medium">archived threads</p>
+          <p className="text-3xl font-black text-zinc-900">{loading ? "..." : tabCounts.Closed}</p>
+          <p className="text-xs text-zinc-400 font-medium">closed by admin</p>
         </div>
 
         <div className="bg-white rounded-2xl p-5 shadow-xs border border-zinc-100 space-y-2">
           <div className="flex items-center gap-2 text-zinc-400 text-xs font-bold uppercase tracking-wider">
-            <Flag className="w-4 h-4 text-rose-500" />
-            <span>Reported</span>
+            <Pin className="w-4 h-4 text-purple-600" />
+            <span>Pinned Topics</span>
           </div>
-          <p className="text-3xl font-black text-zinc-900">{tabCounts.Reported}</p>
-          <p className="text-xs text-rose-600 font-semibold">flagged for review</p>
+          <p className="text-3xl font-black text-zinc-900">
+            {loading ? "..." : threads.filter((t) => t.isPinned).length}
+          </p>
+          <p className="text-xs text-purple-600 font-semibold">featured at top</p>
         </div>
       </section>
 
       {/* ── Main Community Table / List Card ── */}
       <section className="bg-white rounded-3xl border border-zinc-100 shadow-xs overflow-hidden">
-        {/* Status Tabs Bar */}
-        {(!authorIdParam || authorViewMode === "discussions") && (
-          <div className="flex items-center justify-between px-6 py-3 border-b border-zinc-100 bg-zinc-50/40 flex-wrap gap-3">
-            <div className="flex items-center gap-2">
-              {(["All", "Active", "Closed", "Reported"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => {
-                    setTabFilter(tab);
-                    setCurrentPage(1);
-                  }}
-                  className={`px-4 py-2 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
-                    tabFilter === tab
-                      ? "bg-[#C8225A] text-white shadow-xs"
-                      : "bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-50"
-                  }`}
-                >
-                  {tab} ({tabCounts[tab]})
-                </button>
-              ))}
-            </div>
-
-            {authorIdParam && (
+        {/* Status Tabs & Category Filter Bar */}
+        <div className="flex items-center justify-between px-6 py-3.5 border-b border-zinc-100 bg-zinc-50/40 flex-wrap gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            {(["All", "Active", "Closed"] as const).map((tab) => (
               <button
-                onClick={clearAuthorFilter}
-                className="text-xs font-bold text-[#C8225A] hover:underline flex items-center gap-1 cursor-pointer"
+                key={tab}
+                onClick={() => {
+                  setTabFilter(tab as any);
+                  setCurrentPage(1);
+                }}
+                className={`px-4 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
+                  tabFilter === tab
+                    ? "bg-[#C8225A] text-white shadow-xs"
+                    : "bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-50"
+                }`}
               >
-                <RotateCcw className="w-3 h-3" />
-                Clear Author Filter
+                {tab} ({tabCounts[tab]})
               </button>
+            ))}
+
+            {/* Category Dropdown Filter */}
+            {categories.length > 0 && (
+              <select
+                value={selectedCategoryFilter}
+                onChange={(e) => {
+                  setSelectedCategoryFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                aria-label="Filter discussions by category"
+                className="bg-white border border-zinc-200 text-xs font-bold text-zinc-700 px-3 py-1.5 rounded-full focus:outline-none focus:border-[#C8225A]"
+              >
+                <option value="all">All Categories</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c._count?.posts ?? 0})
+                  </option>
+                ))}
+              </select>
             )}
           </div>
-        )}
 
-        {/* AUTHOR AUDIT VIEW: REPLIES POSTED */}
-        {authorIdParam && authorViewMode === "replies" ? (
-          filteredReplies.length === 0 ? (
-            /* Empty State for Replies */
-            <div className="p-16 text-center space-y-4">
-              <div className="w-14 h-14 rounded-full bg-[#FFF0F2] text-[#C8225A] flex items-center justify-center mx-auto">
-                <MessageCircle className="w-7 h-7" />
-              </div>
-              <div className="space-y-2">
-                <h3 className="text-base font-extrabold text-zinc-800">No replies posted by this parent yet.</h3>
-                <p className="text-xs text-zinc-400 max-w-sm mx-auto font-medium">
-                  Replies posted by {filteredAuthorInfo?.name || "this author"} will appear here for moderation audit.
-                </p>
+          {authorIdParam && (
+            <button
+              onClick={clearAuthorFilter}
+              className="text-xs font-bold text-[#C8225A] hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Clear Author Filter
+            </button>
+          )}
+        </div>
+
+        {/* Content Area */}
+        {loading && threads.length === 0 ? (
+          <div className="p-16 text-center text-xs font-bold text-zinc-400 flex flex-col items-center justify-center gap-2">
+            <Loader2 className="w-6 h-6 animate-spin text-[#C8225A]" />
+            <span>Loading community discussions from server...</span>
+          </div>
+        ) : filteredThreads.length === 0 ? (
+          <div className="p-16 text-center space-y-4">
+            <div className="w-14 h-14 rounded-full bg-[#FFF0F2] text-[#C8225A] flex items-center justify-center mx-auto">
+              <MessageSquare className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <h3 className="text-base font-extrabold text-zinc-800">No discussions found</h3>
+              <p className="text-xs text-zinc-400 max-w-sm mx-auto font-medium">
+                {authorIdParam
+                  ? "This parent has not started any discussions yet."
+                  : "No discussions match your filter criteria or search query."}
+              </p>
+              {(searchQuery || tabFilter !== "All" || selectedCategoryFilter !== "all") && (
                 <button
-                  onClick={clearAuthorFilter}
+                  onClick={() => {
+                    setSearchQuery("");
+                    setTabFilter("All");
+                    setSelectedCategoryFilter("all");
+                  }}
                   className="mt-2 inline-flex items-center gap-2 px-5 py-2.5 bg-[#C8225A] hover:bg-[#a61a48] text-white text-xs font-extrabold rounded-full transition-all shadow-xs cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>View all community discussions</span>
+                  <span>Reset Filters</span>
                 </button>
-              </div>
-            </div>
-          ) : (
-            /* Replies Audit List */
-            <div className="divide-y divide-zinc-100 p-6 space-y-4">
-              <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-widest block">
-                Posted Comments & Replies ({filteredReplies.length})
-              </span>
-              {filteredReplies.map((reply) => (
-                <div key={reply.id} className="pt-4 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-extrabold text-zinc-900">
-                      On thread: <span className="text-[#C8225A]">{reply.discussionTitle}</span>
-                    </span>
-                    <span className="text-zinc-400 font-medium">{reply.createdAt}</span>
-                  </div>
-                  <p className="text-xs font-medium text-zinc-700 bg-[#F7F6FB] p-4 rounded-2xl border border-zinc-100 leading-relaxed italic">
-                    "{reply.replyText}"
-                  </p>
-                  <div className="flex items-center gap-3 text-[11px] font-bold text-zinc-500">
-                    <span className="flex items-center gap-1 text-emerald-600">
-                      <ThumbsUp className="w-3 h-3" />
-                      {reply.likesCount} likes
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )
-        ) : (
-          /* DISCUSSIONS VIEW (Global or Author Filtered) */
-          filteredThreads.length === 0 ? (
-            /* Zero State for Discussions */
-            <div className="p-16 text-center space-y-4">
-              <div className="w-14 h-14 rounded-full bg-[#FFF0F2] text-[#C8225A] flex items-center justify-center mx-auto">
-                <MessageSquare className="w-7 h-7" />
-              </div>
-
-              {authorIdParam ? (
-                <div className="space-y-3">
-                  <h3 className="text-base font-extrabold text-zinc-800">
-                    No discussions started by this parent yet.
-                  </h3>
-                  <p className="text-xs text-zinc-400 max-w-sm mx-auto font-medium">
-                    Discussions initiated by {filteredAuthorInfo?.name || "this author"} will appear here once posted.
-                  </p>
-                  <button
-                    onClick={clearAuthorFilter}
-                    className="mt-2 inline-flex items-center gap-2 px-5 py-2.5 bg-[#C8225A] hover:bg-[#a61a48] text-white text-xs font-extrabold rounded-full transition-all shadow-xs cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>View all community discussions</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <h3 className="text-base font-extrabold text-zinc-800">No discussions found</h3>
-                  <p className="text-xs text-zinc-400 max-w-sm mx-auto font-medium">
-                    Try changing your search query or selecting a different status tab.
-                  </p>
-                  <button
-                    onClick={() => {
-                      setSearchQuery("");
-                      setTabFilter("All");
-                    }}
-                    className="mt-2 inline-flex items-center gap-2 px-5 py-2.5 bg-[#C8225A] hover:bg-[#a61a48] text-white text-xs font-extrabold rounded-full transition-all shadow-xs cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset Search & Tabs</span>
-                  </button>
-                </div>
               )}
             </div>
-          ) : (
-            /* Discussions Table */
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[900px]">
-                <thead>
-                  <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[10px] font-extrabold text-zinc-400 uppercase tracking-widest">
-                    <th className="py-3.5 px-6">Discussion Topic & Excerpt</th>
-                    <th className="py-3.5 px-6">Category</th>
-                    <th className="py-3.5 px-6">Author</th>
-                    <th className="py-3.5 px-6">Replies</th>
-                    <th className="py-3.5 px-6">Last Activity</th>
-                    <th className="py-3.5 px-6">Status</th>
-                    <th className="py-3.5 px-6 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-50 text-xs font-semibold text-zinc-700">
-                  {paginatedThreads.map((thread) => (
-                    <tr
-                      key={thread.id}
-                      onClick={() => router.push(`/admin/benti-circle/${thread.id}`)}
-                      className="hover:bg-zinc-50/70 transition-colors cursor-pointer group"
-                    >
-                      {/* Topic & Excerpt */}
-                      <td className="py-4 px-6 max-w-xs">
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[950px]">
+              <thead>
+                <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[10px] font-extrabold text-zinc-400 uppercase tracking-widest">
+                  <th className="py-3.5 px-6">Discussion Topic & Excerpt</th>
+                  <th className="py-3.5 px-6">Category</th>
+                  <th className="py-3.5 px-6">Author</th>
+                  <th className="py-3.5 px-6">Replies</th>
+                  <th className="py-3.5 px-6">Last Activity</th>
+                  <th className="py-3.5 px-6">Status</th>
+                  <th className="py-3.5 px-6 text-right">Moderation Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-50 text-xs font-semibold text-zinc-700">
+                {paginatedThreads.map((thread) => (
+                  <tr
+                    key={thread.id}
+                    onClick={() => router.push(`/admin/benti-circle/${thread.id}`)}
+                    className="hover:bg-zinc-50/70 transition-colors cursor-pointer group"
+                  >
+                    {/* Topic & Excerpt */}
+                    <td className="py-4 px-6 max-w-xs">
+                      <div className="flex items-center gap-2">
+                        {thread.isPinned && (
+                          <span
+                            title="Pinned to top"
+                            className="bg-purple-100 text-purple-700 p-1 rounded-md shrink-0"
+                          >
+                            <Pin className="w-3 h-3" />
+                          </span>
+                        )}
                         <p className="text-sm font-extrabold text-zinc-900 group-hover:text-[#C8225A] transition-colors truncate">
                           {thread.title}
                         </p>
-                        <p className="text-[11px] font-medium text-zinc-400 truncate mt-0.5">
-                          "{thread.excerpt}"
-                        </p>
-                      </td>
+                      </div>
+                      <p className="text-[11px] font-medium text-zinc-400 truncate mt-0.5">
+                        "{thread.excerpt}"
+                      </p>
+                    </td>
 
-                      {/* Category */}
-                      <td className="py-4 px-6 whitespace-nowrap">
-                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200/60">
-                          {thread.category}
-                        </span>
-                      </td>
+                    {/* Category */}
+                    <td className="py-4 px-6 whitespace-nowrap">
+                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200/60">
+                        {thread.category}
+                      </span>
+                    </td>
 
-                      {/* Author */}
-                      <td
-                        className="py-4 px-6 whitespace-nowrap"
-                        onClick={(e) => {
-                          e.stopPropagation();
+                    {/* Author */}
+                    <td
+                      className="py-4 px-6 whitespace-nowrap"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (thread.authorId) {
                           router.push(`/admin/parents/${thread.authorId}`);
-                        }}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <div className={`w-7 h-7 rounded-full ${thread.authorAvatarBg} ${thread.authorAvatarText} flex items-center justify-center font-extrabold text-[10px] shrink-0`}>
-                            {thread.authorInitials}
-                          </div>
-                          <div>
-                            <p className="font-extrabold text-zinc-900 hover:text-[#C8225A] hover:underline transition-colors cursor-pointer">
-                              {thread.authorName}
+                        }
+                      }}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`w-7 h-7 rounded-full ${thread.authorAvatarBg} ${thread.authorAvatarText} flex items-center justify-center font-extrabold text-[10px] shrink-0`}
+                        >
+                          {thread.authorInitials}
+                        </div>
+                        <div>
+                          <p className="font-extrabold text-zinc-900 hover:text-[#C8225A] hover:underline transition-colors cursor-pointer">
+                            {thread.authorName}
+                          </p>
+                          {thread.authorEmail && (
+                            <p className="text-[10px] font-medium text-zinc-400">
+                              {thread.authorEmail}
                             </p>
-                            <p className="text-[10px] font-medium text-zinc-400">{thread.authorEmail}</p>
-                          </div>
+                          )}
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
-                      {/* Replies */}
-                      <td className="py-4 px-6 font-bold text-zinc-800 whitespace-nowrap">
-                        {thread.repliesCount} replies
-                      </td>
+                    {/* Replies */}
+                    <td className="py-4 px-6 font-bold text-zinc-800 whitespace-nowrap">
+                      {thread.repliesCount} replies
+                    </td>
 
-                      {/* Last Activity */}
-                      <td className="py-4 px-6 whitespace-nowrap text-zinc-500 font-medium">
-                        {thread.lastActivity}
-                      </td>
+                    {/* Last Activity */}
+                    <td className="py-4 px-6 whitespace-nowrap text-zinc-500 font-medium">
+                      {thread.lastActivity}
+                    </td>
 
-                      {/* Status */}
-                      <td className="py-4 px-6">
-                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${getStatusBadge(thread.status)}`}>
-                          {thread.status}
-                        </span>
-                      </td>
+                    {/* Status */}
+                    <td className="py-4 px-6 whitespace-nowrap">
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${getStatusBadge(
+                          thread.status
+                        )}`}
+                      >
+                        {thread.status}
+                      </span>
+                    </td>
 
-                      {/* Actions */}
-                      <td className="py-4 px-6 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-2">
-                          <Link
-                            href={`/admin/benti-circle/${thread.id}`}
-                            className="p-1.5 rounded-full hover:bg-zinc-100 text-zinc-500 hover:text-zinc-800 transition-colors cursor-pointer"
-                            title="View Details & Replies"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </Link>
+                    {/* Moderation Actions */}
+                    <td
+                      className="py-4 px-6 text-right whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-end gap-1.5">
+                        {/* Pin / Unpin button */}
+                        <button
+                          onClick={() => handleTogglePin(thread.id)}
+                          title={thread.isPinned ? "Unpin Topic" : "Pin Topic to Top"}
+                          className={`p-1.5 rounded-full border transition-all cursor-pointer ${
+                            thread.isPinned
+                              ? "bg-purple-100 border-purple-200 text-purple-700"
+                              : "border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-500"
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
 
-                          {/* Dynamic Lock/Unlock Toggle Button */}
-                          <button
-                            onClick={() => handleToggleLock(thread.id)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border transition-all cursor-pointer shadow-2xs ${
-                              thread.status === "Closed"
-                                ? "bg-rose-50 text-[#C8225A] border-rose-200/60 hover:bg-rose-100"
-                                : "bg-zinc-100 text-zinc-600 border-zinc-200/60 hover:bg-rose-50 hover:text-[#C8225A] hover:border-rose-200/60"
-                            }`}
-                            title={thread.status === "Closed" ? "Click to Re-open Thread" : "Click to Lock Thread"}
-                          >
-                            {thread.status === "Closed" ? (
-                              <>
-                                <Lock className="w-3.5 h-3.5 text-[#C8225A]" />
-                                <span>Locked</span>
-                              </>
-                            ) : (
-                              <>
-                                <Unlock className="w-3.5 h-3.5 text-zinc-500" />
-                                <span>Lock</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
+                        {/* Lock / Unlock Toggle Button */}
+                        <button
+                          onClick={() => handleToggleLock(thread.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border transition-all cursor-pointer shadow-2xs ${
+                            thread.isLocked
+                              ? "bg-rose-50 text-[#C8225A] border-rose-200/60 hover:bg-rose-100"
+                              : "bg-zinc-100 text-zinc-600 border-zinc-200/60 hover:bg-rose-50 hover:text-[#C8225A]"
+                          }`}
+                          title={thread.isLocked ? "Click to Unlock Thread" : "Click to Lock Thread"}
+                        >
+                          {thread.isLocked ? (
+                            <>
+                              <Lock className="w-3.5 h-3.5 text-[#C8225A]" />
+                              <span>Locked</span>
+                            </>
+                          ) : (
+                            <>
+                              <Unlock className="w-3.5 h-3.5 text-zinc-500" />
+                              <span>Lock</span>
+                            </>
+                          )}
+                        </button>
+
+                        {/* Inspect details */}
+                        <Link
+                          href={`/admin/benti-circle/${thread.id}`}
+                          className="p-1.5 rounded-full hover:bg-zinc-100 text-zinc-500 hover:text-zinc-800 transition-colors cursor-pointer"
+                          title="View Details & Replies"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {/* Pagination */}
-        {(!authorIdParam || authorViewMode === "discussions") && filteredThreads.length > 0 && (
+        {filteredThreads.length > 0 && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-6 py-4 border-t border-zinc-100 bg-zinc-50/40 text-xs font-semibold text-zinc-500">
             <div>
               Showing {Math.min((currentPage - 1) * itemsPerPage + 1, filteredThreads.length)}–
-              {Math.min(currentPage * itemsPerPage, filteredThreads.length)} of {filteredThreads.length} threads
+              {Math.min(currentPage * itemsPerPage, filteredThreads.length)} of {filteredThreads.length} topics
             </div>
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-                disabled={currentPage === 1}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+                disabled={currentPage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Previous</span>
+                <span>Prev</span>
               </button>
-
-              <div className="flex items-center gap-1 px-2">
-                {[...Array(totalPages)].map((_, idx) => {
-                  const pageNum = idx + 1;
-                  return (
-                    <button
-                      key={pageNum}
-                      onClick={() => setCurrentPage(pageNum)}
-                      className={`w-7 h-7 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
-                        currentPage === pageNum
-                          ? "bg-[#C8225A] text-white shadow-xs"
-                          : "text-zinc-600 hover:bg-zinc-100"
-                      }`}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
-              </div>
-
+              <span className="text-zinc-700 font-bold px-2">
+                Page {currentPage} of {totalPages}
+              </span>
               <button
-                onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
-                disabled={currentPage === totalPages}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+                disabled={currentPage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
               >
                 <span>Next</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -837,15 +841,55 @@ function BentiCircleContent() {
           </div>
         )}
       </section>
+
+      {/* Delete Confirmation Modal */}
+      {deletingThreadId && (
+        <div
+          onClick={() => setDeletingThreadId(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-zinc-100 space-y-4 animate-in zoom-in-95 duration-150 cursor-default"
+          >
+            <div className="flex items-center gap-3 text-rose-600">
+              <AlertTriangle className="w-6 h-6" />
+              <h3 className="text-base font-extrabold text-zinc-900">Delete Discussion Topic?</h3>
+            </div>
+            <p className="text-xs text-zinc-600 font-medium">
+              Are you sure you want to delete this discussion topic? This action is permanent and will hide all replies.
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-zinc-100">
+              <button
+                onClick={() => setDeletingThreadId(null)}
+                className="px-5 py-2.5 rounded-full border border-zinc-200 text-zinc-700 text-xs font-bold hover:bg-zinc-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                className="px-5 py-2.5 rounded-full bg-[#C8225A] hover:bg-[#a61a48] text-white text-xs font-extrabold shadow-xs cursor-pointer"
+              >
+                Delete Discussion
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-// ─── Main Page Component (Wrapped in Suspense) ───────────────────────────────
-
 export default function BentiCirclePage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center text-xs font-bold text-zinc-400">Loading Benti Circle...</div>}>
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-xs font-bold text-zinc-400 flex items-center justify-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin text-[#C8225A]" />
+          <span>Loading Benti Circle...</span>
+        </div>
+      }
+    >
       <BentiCircleContent />
     </Suspense>
   );

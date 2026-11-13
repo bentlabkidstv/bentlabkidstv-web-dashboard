@@ -25,6 +25,8 @@ import {
   MessageSquare,
   Bell,
   Baby,
+  Newspaper,
+  ChevronDown,
 } from "lucide-react";
 import { signOut } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -35,12 +37,18 @@ import { Permission } from "@/lib/permissions";
 // Each nav item declares which permissions are required to see it.
 // An empty `permissions` array means it's visible to all authenticated admins.
 
+interface SubNavItem {
+  label: string;
+  href: string;
+}
+
 interface NavItem {
   label: string;
   href: string;
   icon: React.ElementType;
   /** User needs at least one of these permissions to see this item. Empty = everyone. */
   permissions: Permission[];
+  children?: SubNavItem[];
 }
 
 interface NavSection {
@@ -82,7 +90,17 @@ const NAV_SECTIONS: NavSection[] = [
       { label: "Parents",           href: "/admin/parents",           icon: UserCheck,     permissions: [] },
       { label: "Benti Circle",      href: "/admin/benti-circle",      icon: MessageSquare, permissions: [] },
       { label: "Circle Categories", href: "/admin/circle-categories", icon: Tag,           permissions: [] },
-      { label: "Benti Updates",     href: "/admin/benti-updates",     icon: Bell,          permissions: [] },
+      {
+        label: "Benti Updates",
+        href: "/admin/benti-updates",
+        icon: Newspaper,
+        permissions: [],
+        children: [
+          { label: "All Posts",  href: "/admin/benti-updates" },
+          { label: "Categories", href: "/admin/benti-updates/categories" },
+          { label: "Authors",    href: "/admin/benti-updates/authors" },
+        ],
+      },
       { label: "Child Profiles",    href: "/admin/child-profiles",    icon: Baby,          permissions: [] },
     ],
   },
@@ -197,26 +215,63 @@ export default function Sidebar({ userName = "Administrator", onClose }: Sidebar
 
             {/* Items */}
             <ul className="space-y-0.5">
-              {section.items.map(({ label, href, icon: Icon }) => {
+              {section.items.map(({ label, href, icon: Icon, children }) => {
                 const active = isActive(href);
+                const hasChildren = Boolean(children && children.length > 0);
+                const isExpanded = hasChildren && (active || pathname.startsWith(href));
+
                 return (
                   <li key={href}>
-                    <Link
-                      href={href}
-                      className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-150 group
-                        ${
-                          active
-                            ? "bg-[#FFF0F2] text-[#B31046]"
-                            : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800"
-                        }`}
-                    >
-                      <Icon
-                        className={`w-4.5 h-4.5 shrink-0 transition-colors
-                          ${active ? "text-[#B31046]" : "text-zinc-400 group-hover:text-zinc-600"}`}
-                        size={18}
-                      />
-                      <span className="truncate">{label}</span>
-                    </Link>
+                    <div className="flex items-center">
+                      <Link
+                        href={href}
+                        className={`flex-1 flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-150 group
+                          ${
+                            active
+                              ? "bg-[#FFF0F2] text-[#B31046]"
+                              : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800"
+                          }`}
+                      >
+                        <Icon
+                          className={`w-4.5 h-4.5 shrink-0 transition-colors
+                            ${active ? "text-[#B31046]" : "text-zinc-400 group-hover:text-zinc-600"}`}
+                          size={18}
+                        />
+                        <span className="truncate">{label}</span>
+                      </Link>
+                    </div>
+
+                    {/* Submenu for items with children */}
+                    {hasChildren && isExpanded && children && (
+                      <ul className="mt-1 ml-5 pl-3 border-l-2 border-zinc-100 space-y-0.5">
+                        {children.map((sub) => {
+                          const isSubActive =
+                            sub.href === "/admin/benti-updates"
+                              ? pathname === "/admin/benti-updates"
+                              : pathname === sub.href || pathname.startsWith(sub.href);
+
+                          return (
+                            <li key={sub.href}>
+                              <Link
+                                href={sub.href}
+                                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                  isSubActive
+                                    ? "bg-[#FFF0F2] text-[#B31046]"
+                                    : "text-zinc-400 hover:text-zinc-800 hover:bg-zinc-50"
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                                    isSubActive ? "bg-[#B31046]" : "bg-zinc-300"
+                                  }`}
+                                />
+                                <span>{sub.label}</span>
+                              </Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </li>
                 );
               })}
