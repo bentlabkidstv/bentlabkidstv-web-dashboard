@@ -286,7 +286,12 @@ export interface VerifyLoginOtpResponse {
 export async function sendLoginOtp(payload: SendLoginOtpPayload): Promise<SendLoginOtpResponse> {
   return apiFetch<SendLoginOtpResponse>("/api/v1/auth/email-otp/send", {
     method: "POST",
-    body: JSON.stringify(payload),
+    headers: {
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      email: payload.email.trim().toLowerCase(),
+    }),
   });
 }
 
@@ -300,7 +305,13 @@ export async function verifyLoginOtp(payload: VerifyLoginOtpPayload): Promise<Ve
   }
   return apiFetch<VerifyLoginOtpResponse>("/api/v1/auth/email-otp/verify", {
     method: "POST",
-    body: JSON.stringify(payload),
+    headers: {
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      email: payload.email.trim().toLowerCase(),
+      otp: payload.otp.trim(),
+    }),
   });
 }
 

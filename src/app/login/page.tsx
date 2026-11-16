@@ -103,11 +103,16 @@ export default function LoginPage() {
 
     setIsLoading(true);
     try {
-      const response = await sendLoginOtp({
-        email: trimmedEmail,
-        portal: "admin",
-        adminOnly: true,
-      });
+      const response = await sendLoginOtp({ email: trimmedEmail });
+      console.log("[Auth] OTP Send response:", response);
+
+      if (response && response.success === false) {
+        throw {
+          message: response.message || "Failed to send verification code. Please check your email.",
+          status: 400,
+        } as ApiError;
+      }
+
       showToast(response?.message || "6-digit login code sent to your email!", "success");
       setStep("code");
       setCooldown(60);
