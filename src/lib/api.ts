@@ -65,7 +65,7 @@ export function getBunnyThumbnailUrl(playbackUrl: string | undefined | null): st
   }
   const cleanUrl = playbackUrl.split("?")[0].split("#")[0];
   const parts = cleanUrl.split("/").filter(Boolean);
-  
+
   const playIndex = parts.indexOf("play");
   const embedIndex = parts.indexOf("embed");
   const actionIndex = playIndex !== -1 ? playIndex : embedIndex;
@@ -102,7 +102,16 @@ async function apiFetch<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  if (typeof window !== "undefined") {
+  const isPublicAuthRoute =
+    path.startsWith("/api/v1/sign-in") ||
+    path.startsWith("/api/v1/sign-up") ||
+    path.startsWith("/api/v1/forgot-password") ||
+    path.startsWith("/api/v1/reset-password") ||
+    path.includes("/otp") ||
+    path.includes("/code") ||
+    path.includes("/invitations");
+
+  if (typeof window !== "undefined" && !isPublicAuthRoute) {
     const token = localStorage.getItem("session_token");
     if (token) {
       headers.set("Authorization", `Bearer ${token}`);
@@ -230,7 +239,66 @@ export interface SignInResponse {
 }
 
 export async function signIn(payload: SignInPayload): Promise<SignInResponse> {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("session_token");
+    localStorage.removeItem("admin_parent_unlock_token");
+    localStorage.removeItem("user_email");
+    localStorage.removeItem("user_name");
+    localStorage.removeItem("user_admin_type");
+  }
   return apiFetch<SignInResponse>("/api/v1/sign-in", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+// ─── Email OTP Authentication ────────────────────────────────────────────────
+
+export interface SendLoginOtpPayload {
+  email: string;
+  portal?: string;
+  adminOnly?: boolean;
+}
+
+export interface SendLoginOtpResponse {
+  success: boolean;
+  message?: string;
+}
+
+export interface VerifyLoginOtpPayload {
+  email: string;
+  otp: string;
+}
+
+export interface VerifyLoginOtpResponse {
+  success: boolean;
+  message?: string;
+  data?: {
+    user: User;
+    session?: Session;
+    token?: string;
+  };
+  user?: User;
+  session?: Session;
+  token?: string;
+}
+
+export async function sendLoginOtp(payload: SendLoginOtpPayload): Promise<SendLoginOtpResponse> {
+  return apiFetch<SendLoginOtpResponse>("/api/v1/auth/email-otp/send", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyLoginOtp(payload: VerifyLoginOtpPayload): Promise<VerifyLoginOtpResponse> {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("session_token");
+    localStorage.removeItem("admin_parent_unlock_token");
+    localStorage.removeItem("user_email");
+    localStorage.removeItem("user_name");
+    localStorage.removeItem("user_admin_type");
+  }
+  return apiFetch<VerifyLoginOtpResponse>("/api/v1/auth/email-otp/verify", {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -742,12 +810,12 @@ export async function getVideoContents(params?: {
 }): Promise<VideoContentsResponse> {
   const query = params
     ? "?" + new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== "")
-            .map(([k, v]) => [k, String(v)])
-        )
-      ).toString()
+      Object.fromEntries(
+        Object.entries(params)
+          .filter(([, v]) => v !== undefined && v !== "")
+          .map(([k, v]) => [k, String(v)])
+      )
+    ).toString()
     : "";
   return apiFetch<VideoContentsResponse>(`/api/v1/admin/video-contents${query}`);
 }
@@ -1043,12 +1111,12 @@ export async function getProducts(params?: {
 }): Promise<ListProductsResponse> {
   const query = params
     ? "?" + new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== "")
-            .map(([k, v]) => [k, String(v)])
-        )
-      ).toString()
+      Object.fromEntries(
+        Object.entries(params)
+          .filter(([, v]) => v !== undefined && v !== "")
+          .map(([k, v]) => [k, String(v)])
+      )
+    ).toString()
     : "";
   return apiFetch<ListProductsResponse>(`/api/v1/admin/products${query}`);
 }
@@ -1191,12 +1259,12 @@ export async function getAdmins(params?: {
 }): Promise<ListAdminsResponse> {
   const query = params
     ? "?" + new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== "")
-            .map(([k, v]) => [k, String(v)])
-        )
-      ).toString()
+      Object.fromEntries(
+        Object.entries(params)
+          .filter(([, v]) => v !== undefined && v !== "")
+          .map(([k, v]) => [k, String(v)])
+      )
+    ).toString()
     : "";
   return apiFetch<ListAdminsResponse>(`/api/v1/admin/admins${query}`);
 }
@@ -1294,13 +1362,13 @@ export async function getAppUsers(params?: {
 }): Promise<ListAppUsersResponse> {
   const query = params
     ? "?" +
-      new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== "" && v !== null)
-            .map(([k, v]) => [k, String(v)])
-        )
-      ).toString()
+    new URLSearchParams(
+      Object.fromEntries(
+        Object.entries(params)
+          .filter(([, v]) => v !== undefined && v !== "" && v !== null)
+          .map(([k, v]) => [k, String(v)])
+      )
+    ).toString()
     : "";
   return apiFetch<ListAppUsersResponse>(`/api/v1/admin/users${query}`);
 }
@@ -1514,13 +1582,13 @@ export async function getAdminParents(params?: {
 }): Promise<ListAdminParentsResponse> {
   const query = params
     ? "?" +
-      new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "All")
-            .map(([k, v]) => [k, String(v)])
-        )
-      ).toString()
+    new URLSearchParams(
+      Object.fromEntries(
+        Object.entries(params)
+          .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "All")
+          .map(([k, v]) => [k, String(v)])
+      )
+    ).toString()
     : "";
   return apiFetch<ListAdminParentsResponse>(`/api/v1/admin/parents${query}`);
 }
@@ -1549,13 +1617,13 @@ export async function getAdminChildren(params?: {
 }): Promise<ListAdminChildrenResponse> {
   const query = params
     ? "?" +
-      new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "All")
-            .map(([k, v]) => [k, String(v)])
-        )
-      ).toString()
+    new URLSearchParams(
+      Object.fromEntries(
+        Object.entries(params)
+          .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "All")
+          .map(([k, v]) => [k, String(v)])
+      )
+    ).toString()
     : "";
   return apiFetch<ListAdminChildrenResponse>(`/api/v1/admin/children${query}`);
 }
@@ -1742,13 +1810,13 @@ export async function getAdminForumPosts(
 ): Promise<ListAdminForumPostsResponse> {
   const query = params
     ? "?" +
-      new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "all" && v !== "All")
-            .map(([k, v]) => [k, String(v)])
-        )
-      ).toString()
+    new URLSearchParams(
+      Object.fromEntries(
+        Object.entries(params)
+          .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "all" && v !== "All")
+          .map(([k, v]) => [k, String(v)])
+      )
+    ).toString()
     : "";
   return apiFetch<ListAdminForumPostsResponse>(`/api/v1/admin/forum-posts${query}`);
 }

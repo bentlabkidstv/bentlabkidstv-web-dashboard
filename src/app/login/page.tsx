@@ -1,28 +1,55 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Mail, Lock, Eye, EyeOff, AlertCircle } from "lucide-react";
+import {
+  Mail,
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  ShieldCheck,
+  RefreshCw,
+} from "lucide-react";
 import { ToastContainer, ToastItem } from "@/components/Toast";
-import { signIn, type ApiError } from "@/lib/api";
+import {
+  sendLoginOtp,
+  verifyLoginOtp,
+  type ApiError,
+} from "@/lib/api";
+
+type LoginStep = "email" | "code";
 
 export default function LoginPage() {
   const router = useRouter();
 
+  // Step state
+  const [step, setStep] = useState<LoginStep>("email");
+
   // Form State
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [otp, setOtp] = useState<string[]>(["", "", "", "", "", ""]);
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   // Status States
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [cooldown, setCooldown] = useState<number>(0);
-  const [lastSubmitTime, setLastSubmitTime] = useState<number>(0);
+  const lastSubmitTimeRef = useRef<number>(0);
+  const toastIdRef = useRef<number>(0);
 
-  // Cooldown timer countdown
-  React.useEffect(() => {
+  // Focus the first OTP input when moving to code step
+  useEffect(() => {
+    if (step === "code") {
+      const timer = setTimeout(() => {
+        inputRefs.current[0]?.focus();
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [step]);
+
+  // Cooldown countdown timer for resend
+  useEffect(() => {
     if (cooldown <= 0) return;
     const timer = setInterval(() => {
       setCooldown((prev) => Math.max(0, prev - 1));
@@ -33,106 +60,267 @@ export default function LoginPage() {
   // Toast State
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const showToast = (message: string, type: "success" | "error" | "info" = "success") => {
-    const id = Math.random().toString(36).substr(2, 9);
+  const showToast = useCallback((message: string, type: "success" | "error" | "info" = "success") => {
+    toastIdRef.current += 1;
+    const id = `toast-${toastIdRef.current}-${type}`;
     setToasts((prev) => [...prev, { id, type, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
-  };
+    }, 4500);
+  }, []);
 
-  const removeToast = (id: string) => {
+  const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  }, []);
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // ─── Step 1: Request OTP Code ───────────────────────────────────────────────
+
+  const handleEmailSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setError("");
 
-    if (cooldown > 0) {
-      setError(`Rate limit active. Please wait ${cooldown} seconds before retrying.`);
-      return;
-    }
+    const trimmedEmail = email.trim().toLowerCase();
 
-    // Client-side debounce: prevent submits within 1.5 seconds of each other
-    const now = Date.now();
-    if (now - lastSubmitTime < 1500) {
-      return;
-    }
-    setLastSubmitTime(now);
-
-    if (!email) {
+    if (!trimmedEmail) {
       setError("Please enter your email address");
       return;
     }
-    if (!/\S+@\S+\.\S+/.test(email)) {
+    if (!/\S+@\S+\.\S+/.test(trimmedEmail)) {
       setError("Please enter a valid email address");
       return;
     }
-    if (!password) {
-      setError("Please enter your password");
+
+    if (cooldown > 0) {
+      setError(`Please wait ${cooldown} seconds before requesting a new code.`);
       return;
     }
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters");
+
+    const now = Date.now();
+    if (now - lastSubmitTimeRef.current < 1500) {
       return;
     }
+    lastSubmitTimeRef.current = now;
 
     setIsLoading(true);
     try {
-      const response = await signIn({ email, password });
-      const token =
-        response?.data?.session?.id ||
-        (response?.data as any)?.token ||
-        (response as any)?.token ||
-        (response as any)?.session?.id;
-
-      if (token) {
-        localStorage.setItem("session_token", token);
-      }
-      localStorage.setItem("user_email", response?.data?.user?.email || email);
-      if (response?.data?.user?.name) {
-        localStorage.setItem("user_name", response.data.user.name);
-      }
-      const userObj = response?.data?.user || (response as any)?.user;
-      const rawRole = userObj?.adminType || (userObj as any)?.admin_type || userObj?.role;
-      if (rawRole) {
-        const upper = String(rawRole).trim().toUpperCase().replace(/\s+/g, "_").replace(/-/g, "_");
-        const aliases: Record<string, string> = {
-          SUPERADMIN: "SUPER_ADMIN",
-          CONTENTADMIN: "CONTENT_ADMIN",
-          PRODUCTADMIN: "PRODUCT_ADMIN",
-          SUPER: "SUPER_ADMIN",
-          CONTENT: "CONTENT_ADMIN",
-          PRODUCT: "PRODUCT_ADMIN",
-        };
-        const resolved = aliases[upper] ?? upper;
-        localStorage.setItem("user_admin_type", resolved);
-      }
-      showToast("Welcome back, administrator!", "success");
-      // Go straight to dashboard
-      router.push("/dashboard");
+      const response = await sendLoginOtp({
+        email: trimmedEmail,
+        portal: "admin",
+        adminOnly: true,
+      });
+      showToast(response?.message || "6-digit login code sent to your email!", "success");
+      setStep("code");
+      setCooldown(60);
+      setOtp(["", "", "", "", "", ""]);
     } catch (err) {
       const apiErr = err as ApiError;
-      if (apiErr?.status === 429) {
-        setCooldown(60);
-        const message = "Too many login attempts. Rate limit reached — please wait 60 seconds before trying again.";
+      if (apiErr?.status === 403) {
+        const message = "Access denied: This email is not authorized for administrator access.";
         setError(message);
         showToast(message, "error");
-      } else if (apiErr?.status === 401) {
-        const message = apiErr?.message && apiErr.message !== "Request failed with status 401"
-          ? apiErr.message
-          : "Invalid email or password. Please verify your credentials and try again.";
+      } else if (apiErr?.status === 429) {
+        setCooldown(60);
+        const message = "Too many requests. Please wait 60 seconds before trying again.";
+        setError(message);
+        showToast(message, "error");
+      } else if (apiErr?.status === 404) {
+        const message = "No admin account found with this email. Please check your address.";
+        setError(message);
+        showToast(message, "error");
+      } else if (apiErr?.status === 0) {
+        const message = "Unable to connect to the authentication server. Please check your internet connection.";
         setError(message);
         showToast(message, "error");
       } else {
-        const message = apiErr?.message ?? "Something went wrong. Please try again.";
+        const raw = (apiErr?.message || "").trim();
+        const message = raw && raw !== "Request failed with status " + apiErr?.status
+          ? raw
+          : "Failed to send verification code. Please check your email and try again.";
         setError(message);
         showToast(message, "error");
       }
     } finally {
       setIsLoading(false);
     }
+  };
+
+  // ─── Step 2: Verify OTP Code ───────────────────────────────────────────────
+
+  const handleOtpSubmit = async (codeToVerify?: string) => {
+    const code = (codeToVerify ?? otp.join("")).trim();
+    setError("");
+
+    if (code.length < 6) {
+      setError("Please enter all 6 digits of the verification code.");
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await verifyLoginOtp({
+        email: email.trim().toLowerCase(),
+        otp: code,
+      });
+
+      // Extract raw response data
+      const rawData = response?.data as Record<string, unknown> | undefined;
+      const userObj = (rawData?.user ?? response?.user) as Record<string, unknown> | undefined;
+
+      // Extract and normalize role
+      const rawRole = (userObj?.adminType || userObj?.admin_type || userObj?.role) as string | undefined;
+      const upperRole = (rawRole || "").trim().toUpperCase().replace(/\s+/g, "_").replace(/-/g, "_");
+
+      const aliases: Record<string, string> = {
+        SUPERADMIN: "SUPER_ADMIN",
+        CONTENTADMIN: "CONTENT_ADMIN",
+        PRODUCTADMIN: "PRODUCT_ADMIN",
+        SUPER: "SUPER_ADMIN",
+        CONTENT: "CONTENT_ADMIN",
+        PRODUCT: "PRODUCT_ADMIN",
+        ADMIN: "ADMIN",
+        SUPER_ADMIN: "SUPER_ADMIN",
+        CONTENT_ADMIN: "CONTENT_ADMIN",
+        PRODUCT_ADMIN: "PRODUCT_ADMIN",
+      };
+      const resolvedRole = aliases[upperRole];
+
+      // Option 1 Guard: Ensure the user has an admin role before granting access
+      if (!resolvedRole || upperRole === "USER") {
+        localStorage.removeItem("session_token");
+        localStorage.removeItem("admin_parent_unlock_token");
+        localStorage.removeItem("user_email");
+        localStorage.removeItem("user_name");
+        localStorage.removeItem("user_admin_type");
+
+        const msg = "Access restricted: Your account does not have administrator privileges.";
+        setError(msg);
+        showToast(msg, "error");
+        return;
+      }
+
+      // Extract and save session token
+      const rawSession = rawData?.session as Record<string, unknown> | undefined;
+      const token =
+        (typeof rawSession?.id === "string" ? rawSession.id : null) ||
+        (typeof rawData?.token === "string" ? rawData.token : null) ||
+        (typeof response?.token === "string" ? response.token : null);
+
+      if (token) {
+        localStorage.setItem("session_token", token);
+      }
+
+      // Save user email & name
+      const resolvedEmail = (typeof userObj?.email === "string" ? userObj.email : email);
+      localStorage.setItem("user_email", resolvedEmail);
+      if (typeof userObj?.name === "string" && userObj.name) {
+        localStorage.setItem("user_name", userObj.name);
+      }
+      localStorage.setItem("user_admin_type", resolvedRole);
+
+      showToast("Welcome back, administrator!", "success");
+      router.push("/dashboard");
+    } catch (err) {
+      const apiErr = err as ApiError;
+      if (apiErr?.status === 401 || apiErr?.status === 400) {
+        const rawMsg = (apiErr?.message || "").trim();
+        const isGeneric =
+          !rawMsg ||
+          rawMsg.toLowerCase().includes("authentication required") ||
+          rawMsg.toLowerCase() === "unauthorized" ||
+          rawMsg.startsWith("Request failed with status");
+
+        const message = isGeneric
+          ? "Invalid or expired verification code. Please try again or request a new code."
+          : rawMsg;
+        setError(message);
+        showToast(message, "error");
+      } else if (apiErr?.status === 429) {
+        const message = "Too many failed attempts. Please wait 60 seconds before trying again.";
+        setError(message);
+        showToast(message, "error");
+      } else {
+        const message = apiErr?.message ?? "Verification failed. Please try again.";
+        setError(message);
+        showToast(message, "error");
+      }
+      // Re-focus first box on error
+      inputRefs.current[0]?.focus();
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // ─── OTP Input Handlers ─────────────────────────────────────────────────────
+
+  const handleOtpChange = (index: number, value: string) => {
+    const cleaned = value.replace(/\D/g, "");
+    if (!cleaned) {
+      const newOtp = [...otp];
+      newOtp[index] = "";
+      setOtp(newOtp);
+      return;
+    }
+
+    const newOtp = [...otp];
+    const chars = cleaned.split("");
+    let targetIndex = index;
+
+    for (let i = 0; i < chars.length && targetIndex < 6; i++) {
+      newOtp[targetIndex] = chars[i];
+      targetIndex++;
+    }
+    setOtp(newOtp);
+
+    if (targetIndex < 6) {
+      inputRefs.current[targetIndex]?.focus();
+    } else {
+      inputRefs.current[5]?.focus();
+      // Auto-submit once all 6 digits are entered
+      if (newOtp.every((d) => d !== "")) {
+        handleOtpSubmit(newOtp.join(""));
+      }
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Backspace") {
+      if (otp[index]) {
+        const newOtp = [...otp];
+        newOtp[index] = "";
+        setOtp(newOtp);
+      } else if (index > 0) {
+        inputRefs.current[index - 1]?.focus();
+      }
+    } else if (e.key === "ArrowLeft" && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    } else if (e.key === "ArrowRight" && index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!pasted) return;
+
+    const newOtp = [...otp];
+    pasted.split("").forEach((char, idx) => {
+      if (idx < 6) newOtp[idx] = char;
+    });
+    setOtp(newOtp);
+
+    if (pasted.length === 6) {
+      inputRefs.current[5]?.focus();
+      handleOtpSubmit(newOtp.join(""));
+    } else {
+      inputRefs.current[Math.min(pasted.length, 5)]?.focus();
+    }
+  };
+
+  const handleBackToEmail = () => {
+    setStep("email");
+    setError("");
+    setOtp(["", "", "", "", "", ""]);
   };
 
   return (
@@ -150,14 +338,14 @@ export default function LoginPage() {
         <div
           className="absolute inset-0 opacity-80 mix-blend-screen"
           style={{
-            background: "radial-gradient(circle at top left, rgba(59, 130, 246, 0.8), transparent 55%)"
+            background: "radial-gradient(circle at top left, rgba(59, 130, 246, 0.8), transparent 55%)",
           }}
         />
 
         <div
           className="absolute inset-0 opacity-75 mix-blend-screen"
           style={{
-            background: "radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.85), transparent 60%)"
+            background: "radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.85), transparent 60%)",
           }}
         />
 
@@ -170,7 +358,6 @@ export default function LoginPage() {
 
         {/* Center Content */}
         <div className="relative z-10 flex flex-col items-center justify-center text-center self-center max-w-md">
-          {/* Pulse animation wrapper for logo */}
           <div className="relative mb-6 group cursor-pointer flex justify-center">
             <div className="absolute inset-0 bg-white/20 rounded-full blur-xl group-hover:scale-110 transition-transform duration-500" />
             <Image
@@ -216,30 +403,33 @@ export default function LoginPage() {
 
             <div className="space-y-1">
               <h2 className="text-3xl font-extrabold text-zinc-900 tracking-tight">
-                Welcome back
+                {step === "email" ? "Welcome back" : "Enter 6-digit code"}
               </h2>
               <p className="text-sm font-medium text-zinc-500">
-                Sign in to your admin account
+                {step === "email"
+                  ? "Enter your admin email to receive a login code"
+                  : `We sent a 6-digit verification code to ${email}`}
               </p>
             </div>
           </div>
 
-          {/* Form */}
-          <form onSubmit={handleLoginSubmit} className="space-y-6">
-              {error && (
-                <div className="flex items-center gap-2 p-4 text-sm font-medium text-red-600 bg-red-50 border border-red-150 rounded-xl animate-shake">
-                  <AlertCircle className="w-5 h-5 shrink-0" />
-                  <span>{error}</span>
-                </div>
-              )}
+          {/* Error Banner */}
+          {error && (
+            <div className="flex items-center gap-2 p-4 text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-2xl animate-shake">
+              <AlertCircle className="w-5 h-5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
 
-              {/* Email Address */}
+          {/* ─── Step 1: Email Form ────────────────────────────────────────────── */}
+          {step === "email" ? (
+            <form onSubmit={handleEmailSubmit} className="space-y-6">
               <div className="space-y-2">
                 <label
                   htmlFor="email"
                   className="block text-sm font-bold text-zinc-700 ml-1"
                 >
-                  Email address
+                  Admin Email address
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
@@ -259,61 +449,15 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              {/* Password */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between ml-1">
-                  <label
-                    htmlFor="password"
-                    className="block text-sm font-bold text-zinc-700"
-                  >
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => router.push("/forgot-password")}
-                    className="text-xs font-semibold text-[#B31046] hover:underline focus:outline-none cursor-pointer"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                    <Lock className="h-5 w-5 text-[#B31046]" />
-                  </div>
-                  <input
-                    id="password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="************"
-                    className="block w-full pl-12 pr-12 py-3.5 bg-[#FFF0F2] text-[#B31046] border-2 border-transparent rounded-full focus:bg-white focus:border-[#B31046]/45 focus:outline-none placeholder-[#B31046]/40 transition-all font-semibold text-base shadow-inner focus:shadow-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-4 flex items-center text-zinc-400 hover:text-[#B31046] transition-colors"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-5 w-5" />
-                    ) : (
-                      <Eye className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Submit Button */}
+              {/* Submit Email Button */}
               <button
                 type="submit"
                 disabled={isLoading || cooldown > 0}
-                className="w-full flex items-center justify-center py-4 px-6 border border-transparent rounded-full text-white bg-[#B31046] hover:bg-[#960d3a] active:scale-[0.98] focus:outline-none transition-all font-bold text-base shadow-md hover:shadow-lg disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 py-4 px-6 border border-transparent rounded-full text-white bg-[#B31046] hover:bg-[#960d3a] active:scale-[0.98] focus:outline-none transition-all font-bold text-base shadow-md hover:shadow-lg disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
               >
                 {isLoading ? (
                   <svg
-                    className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
+                    className="animate-spin -ml-1 mr-2 h-5 w-5 text-white"
                     fill="none"
                     viewBox="0 0 24 24"
                   >
@@ -331,14 +475,121 @@ export default function LoginPage() {
                       d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
                     />
                   </svg>
-                ) : null}
+                ) : (
+                  <ArrowRight className="w-5 h-5" />
+                )}
                 {isLoading
-                  ? "Signing in..."
+                  ? "Sending code..."
                   : cooldown > 0
                   ? `Please wait (${cooldown}s)`
-                  : "Sign in"}
+                  : "Send Login Code"}
               </button>
             </form>
+          ) : (
+            /* ─── Step 2: 6-Digit OTP Form ────────────────────────────────────────── */
+            <div className="space-y-6">
+              {/* Email Chip with Change Action */}
+              <div className="flex items-center justify-between px-4 py-2.5 bg-[#FFF0F2] border border-[#B31046]/15 rounded-2xl">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#B31046] truncate">
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{email}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleBackToEmail}
+                  className="text-xs font-bold text-[#B31046] hover:underline shrink-0 ml-2 cursor-pointer"
+                >
+                  Change
+                </button>
+              </div>
+
+              {/* 6 Individual Digit Inputs */}
+              <div className="space-y-2">
+                <label className="block text-sm font-bold text-zinc-700 text-center">
+                  Verification Code
+                </label>
+                <div className="flex items-center justify-between gap-2 sm:gap-3">
+                  {otp.map((digit, index) => (
+                    <input
+                      key={index}
+                      ref={(el) => {
+                        inputRefs.current[index] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={1}
+                      value={digit}
+                      onChange={(e) => handleOtpChange(index, e.target.value)}
+                      onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                      onPaste={handleOtpPaste}
+                      className="w-12 h-14 sm:w-14 sm:h-16 text-center text-2xl font-extrabold text-[#B31046] bg-[#FFF0F2] border-2 border-transparent rounded-2xl focus:bg-white focus:border-[#B31046] focus:ring-4 focus:ring-[#B31046]/10 focus:outline-none transition-all shadow-inner"
+                      aria-label={`Digit ${index + 1}`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Verify Button */}
+              <button
+                type="button"
+                onClick={() => handleOtpSubmit()}
+                disabled={isLoading || otp.some((d) => !d)}
+                className="w-full flex items-center justify-center gap-2 py-4 px-6 border border-transparent rounded-full text-white bg-[#B31046] hover:bg-[#960d3a] active:scale-[0.98] focus:outline-none transition-all font-bold text-base shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {isLoading ? (
+                  <svg
+                    className="animate-spin -ml-1 mr-2 h-5 w-5 text-white"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    />
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                    />
+                  </svg>
+                ) : (
+                  <ShieldCheck className="w-5 h-5" />
+                )}
+                {isLoading ? "Verifying..." : "Verify & Sign In"}
+              </button>
+
+              {/* Resend and Back Controls */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 text-sm">
+                <button
+                  type="button"
+                  onClick={handleBackToEmail}
+                  className="inline-flex items-center gap-1.5 font-semibold text-zinc-500 hover:text-zinc-800 transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back to email</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleEmailSubmit()}
+                  disabled={isLoading || cooldown > 0}
+                  className="inline-flex items-center gap-1.5 font-bold text-[#B31046] hover:underline disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
+                  {cooldown > 0 ? (
+                    <span>Resend in {cooldown}s</span>
+                  ) : (
+                    <span>Resend code</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
