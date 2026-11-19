@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   experimental: {
     proxyClientMaxBodySize: "500mb",
+    agentUpgrade: "security",
   },
   async rewrites() {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || "https://bentlabkids-api-bxzh.onrender.com";
