@@ -107,7 +107,7 @@ async function apiFetch<T>(
     path.startsWith("/api/v1/sign-up") ||
     path.startsWith("/api/v1/forgot-password") ||
     path.startsWith("/api/v1/reset-password") ||
-    path.includes("/otp") ||
+    path.includes("/email-otp") ||
     path.includes("/code") ||
     path.includes("/invitations");
 
@@ -170,6 +170,16 @@ async function apiFetch<T>(
         }
       } else if (Array.isArray(message)) {
         message = (message as string[]).join(". ");
+      }
+
+      if (
+        res.status === 403 &&
+        typeof message === "string" &&
+        message.toLowerCase().includes("two-factor enrollment") &&
+        typeof window !== "undefined"
+      ) {
+        window.sessionStorage.setItem("totp_enrollment_required", "true");
+        window.dispatchEvent(new CustomEvent("totp-enrollment-required"));
       }
 
       if (res.status === 401 && typeof window !== "undefined") {
@@ -312,6 +322,62 @@ export async function verifyLoginOtp(payload: VerifyLoginOtpPayload): Promise<Ve
       email: payload.email.trim().toLowerCase(),
       otp: payload.otp.trim(),
     }),
+  });
+}
+
+// ─── TOTP Two-Factor Authentication ──────────────────────────────────────────
+
+export interface TotpEnrollResponse {
+  success: boolean;
+  data: {
+    secret: string;
+    otpauthUri: string;
+  };
+}
+
+export interface TotpActivateResponse {
+  success: boolean;
+  message?: string;
+}
+
+export interface TotpVerifyResponse {
+  success: boolean;
+  data?: {
+    user: User;
+  };
+  message?: string;
+}
+
+export async function startTotpEnrollment(): Promise<TotpEnrollResponse> {
+  return apiFetch<TotpEnrollResponse>("/api/v1/auth/totp/enroll", {
+    method: "POST",
+  });
+}
+
+export async function activateTotp(code: string): Promise<TotpActivateResponse> {
+  return apiFetch<TotpActivateResponse>("/api/v1/auth/totp/activate", {
+    method: "POST",
+    body: JSON.stringify({ code: code.trim() }),
+  });
+}
+
+export async function verifyTotp(code: string, token?: string): Promise<TotpVerifyResponse> {
+  const headers: Record<string, string> = {};
+  const activeToken = token || (typeof window !== "undefined" ? localStorage.getItem("session_token") : null);
+  if (activeToken) {
+    headers["Authorization"] = `Bearer ${activeToken}`;
+  }
+  return apiFetch<TotpVerifyResponse>("/api/v1/auth/totp/verify", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ code: code.trim() }),
+  });
+}
+
+export async function disableTotp(code: string): Promise<{ success: boolean; message?: string }> {
+  return apiFetch<{ success: boolean; message?: string }>("/api/v1/auth/totp/disable", {
+    method: "POST",
+    body: JSON.stringify({ code: code.trim() }),
   });
 }
 
@@ -1832,6 +1898,219 @@ export async function getAdminForumPosts(
   return apiFetch<ListAdminForumPostsResponse>(`/api/v1/admin/forum-posts${query}`);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 🛡️ Hybrid AI + Human Forum Moderation
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type ModerationStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type ModeratedBy = "AI" | "ADMIN";
+
+export interface ModerationAuthor {
+  id: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  user?: { name?: string | null; email?: string | null } | null;
+}
+
+interface ModerationFields {
+  moderationStatus?: ModerationStatus | null;
+  status?: ModerationStatus | string | null;
+  decisionSource?: ModeratedBy | null;
+  moderationLabel?: string | null;
+  moderatorId?: string | null;
+  moderatorName?: string | null;
+  moderator?: { id: string; name?: string | null; email?: string | null } | null;
+  moderatedBy?: ModeratedBy | null;
+  moderatedById?: string | null;
+  reviewedById?: string | null;
+  moderatedAt?: string | null;
+  aiFlagReason?: string | null;
+  aiConfidence?: number | null;
+  rejectionReason?: string | null;
+  moderationReason?: string | null;
+}
+
+export interface ModerationForumPost extends ModerationFields {
+  id: string;
+  title: string;
+  content: string;
+  categoryId?: string;
+  createdAt: string;
+  updatedAt?: string;
+  replyCount?: number;
+  likeCount?: number;
+  category?: { id: string; name: string; slug?: string } | null;
+  author?: ModerationAuthor | null;
+}
+
+export interface ModerationForumReply extends ModerationFields {
+  id: string;
+  content: string;
+  postId?: string;
+  replyToId?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+  likeCount?: number;
+  post?: {
+    id: string;
+    title: string;
+    category?: { id: string; name: string; slug?: string } | null;
+  } | null;
+  author?: ModerationAuthor | null;
+}
+
+export interface ModerationVideoComment extends ModerationFields {
+  id: string;
+  text?: string | null;
+  body?: string | null;
+  contentId?: string;
+  parentId?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+  likeCount?: number;
+  content?:
+    | {
+        id: string;
+        title: string;
+        type?: string | null;
+        thumbnailUrl?: string | null;
+      }
+    | string
+    | null;
+  user?: {
+    id?: string;
+    name?: string | null;
+    email?: string | null;
+    image?: string | null;
+  } | null;
+  author?: (ModerationAuthor & { name?: string | null; email?: string | null }) | null;
+}
+
+export interface ModerationListParams {
+  status?: ModerationStatus;
+  decision?: ModeratedBy;
+  moderatedBy?: ModeratedBy;
+  search?: string;
+  categoryId?: string;
+  postId?: string;
+  contentId?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ModerationListResponse<T> {
+  success: boolean;
+  data: T[];
+  meta?: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export interface ModerationActionPayload {
+  status: "APPROVED" | "REJECTED";
+  reason?: string;
+}
+
+function buildModerationQuery(params?: ModerationListParams): string {
+  if (!params) return "";
+  const entries = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "all")
+    .map(([k, v]) => [k, String(v)]);
+  return entries.length ? `?${new URLSearchParams(entries).toString()}` : "";
+}
+
+export async function getModerationForumPosts(
+  params?: ModerationListParams
+): Promise<ModerationListResponse<ModerationForumPost>> {
+  return apiFetch<ModerationListResponse<ModerationForumPost>>(
+    `/api/v1/admin/forum-posts${buildModerationQuery(params)}`
+  );
+}
+
+export async function moderateForumPost(
+  id: string,
+  payload: ModerationActionPayload
+): Promise<{ success: boolean; data?: ModerationForumPost; message?: string }> {
+  return apiFetch(`/api/v1/admin/forum-posts/${encodeURIComponent(id)}/moderation`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getModerationForumReplies(
+  params?: ModerationListParams
+): Promise<ModerationListResponse<ModerationForumReply>> {
+  return apiFetch<ModerationListResponse<ModerationForumReply>>(
+    `/api/v1/admin/forum-replies${buildModerationQuery(params)}`
+  );
+}
+
+export async function moderateForumReply(
+  id: string,
+  payload: ModerationActionPayload
+): Promise<{ success: boolean; data?: ModerationForumReply; message?: string }> {
+  return apiFetch(`/api/v1/admin/forum-replies/${encodeURIComponent(id)}/moderation`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getModerationComments(
+  params?: ModerationListParams
+): Promise<ModerationListResponse<ModerationVideoComment>> {
+  return apiFetch<ModerationListResponse<ModerationVideoComment>>(
+    `/api/v1/admin/comments${buildModerationQuery(params)}`
+  );
+}
+
+export async function moderateComment(
+  id: string,
+  payload: ModerationActionPayload
+): Promise<{ success: boolean; data?: ModerationVideoComment; message?: string }> {
+  return apiFetch(`/api/v1/admin/comments/${encodeURIComponent(id)}/moderation`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 🔔 Notifications
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface AppNotification {
+  id: string;
+  type: string;
+  title?: string | null;
+  message?: string | null;
+  body?: string | null;
+  isRead?: boolean;
+  read?: boolean;
+  readAt?: string | null;
+  createdAt: string;
+  data?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+export async function getNotifications(
+  page = 1,
+  limit = 20
+): Promise<{ success: boolean; data: AppNotification[]; meta?: { page: number; limit: number; total: number; totalPages: number } }> {
+  return apiFetch(`/api/v1/notifications?page=${page}&limit=${limit}`);
+}
+
+export async function getUnreadNotificationCount(): Promise<{
+  success: boolean;
+  data: { count?: number; unreadCount?: number } | number;
+}> {
+  return apiFetch(`/api/v1/notifications/unread-count`);
+}
+
+export async function markNotificationRead(id: string): Promise<{ success: boolean }> {
+  return apiFetch(`/api/v1/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" });
+}
+
+export async function markAllNotificationsRead(): Promise<{ success: boolean }> {
+  return apiFetch(`/api/v1/notifications/read-all`, { method: "PATCH" });
+}
+
 export async function setAdminForumPostLocked(
   id: string,
   locked: boolean
@@ -2001,6 +2280,230 @@ export async function deleteForumReply(id: string): Promise<{ success: boolean }
   return apiFetch<{ success: boolean }>(`/api/v1/parent/forum/replies/${encodeURIComponent(id)}`, {
     method: "DELETE",
     headers,
+  });
+}
+
+// ─── Benti Updates / Admin Blogs ──────────────────────────────────────────────
+
+export interface AdminBlogItem {
+  id: string;
+  title: string;
+  slug: string;
+  excerpt?: string | null;
+  coverImage?: string | null;
+  status: "DRAFT" | "PUBLISHED" | "DELETED" | "SCHEDULED";
+  isFeatured: boolean;
+  readTimeMinutes?: number | null;
+  readCount: number;
+  shareCount: number;
+  likeCount: number;
+  tags?: string[];
+  publishedAt?: string | null;
+  createdAt: string;
+  category?: {
+    id: string;
+    name: string;
+    slug: string;
+  } | null;
+  author?: {
+    id: string;
+    name: string;
+    image?: string | null;
+  } | null;
+}
+
+export interface AdminBlogDetail extends AdminBlogItem {
+  content: string;
+  related?: AdminBlogItem[];
+}
+
+export interface AdminBlogDashboardStats {
+  overview: {
+    totalBlogs: number;
+    publishedBlogs: number;
+    draftBlogs: number;
+    scheduledBlogs: number;
+    totalReads: number;
+    totalShares: number;
+    totalLikes: number;
+    uniqueParentReaders: number;
+    readsPast7Days?: number;
+    readsGrowthPct?: number;
+  };
+  topReadBlogs?: Array<{
+    id: string;
+    title: string;
+    readCount: number;
+  }>;
+  topSharedBlogs?: Array<{
+    id: string;
+    title: string;
+    shareCount: number;
+  }>;
+}
+
+export interface AdminBlogCategory {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  status: "ACTIVE" | "INACTIVE";
+  sortOrder?: number;
+  blogCount?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CreateAdminBlogPayload {
+  title: string;
+  slug?: string;
+  excerpt?: string;
+  content: string;
+  coverImage?: string | null;
+  categoryId?: string | null;
+  status?: "DRAFT" | "PUBLISHED" | "DELETED" | "SCHEDULED";
+  isFeatured?: boolean;
+  tags?: string[];
+  readTimeMinutes?: number;
+  publishedAt?: string;
+}
+
+export interface UpdateAdminBlogPayload {
+  title?: string;
+  slug?: string;
+  excerpt?: string;
+  content?: string;
+  coverImage?: string | null;
+  categoryId?: string | null;
+  status?: "DRAFT" | "PUBLISHED" | "DELETED" | "SCHEDULED";
+  isFeatured?: boolean;
+  tags?: string[];
+  readTimeMinutes?: number;
+  publishedAt?: string;
+}
+
+export async function getAdminBlogs(params?: {
+  page?: number;
+  limit?: number;
+  status?: string;
+  categoryId?: string;
+  isFeatured?: boolean;
+  search?: string;
+  sort?: string;
+}): Promise<{ success: boolean; data: AdminBlogItem[]; meta?: Record<string, unknown> }> {
+  const query = new URLSearchParams();
+  if (params?.page) query.set("page", String(params.page));
+  if (params?.limit) query.set("limit", String(params.limit));
+  if (params?.status && params.status !== "All") query.set("status", params.status);
+  if (params?.categoryId && params.categoryId !== "All") query.set("categoryId", params.categoryId);
+  if (params?.isFeatured !== undefined) query.set("isFeatured", String(params.isFeatured));
+  if (params?.search) query.set("search", params.search);
+  if (params?.sort) query.set("sort", params.sort);
+
+  const qs = query.toString();
+  return apiFetch<{ success: boolean; data: AdminBlogItem[]; meta?: Record<string, unknown> }>(
+    `/api/v1/admin/blogs${qs ? `?${qs}` : ""}`
+  );
+}
+
+export async function getAdminBlog(id: string): Promise<{ success: boolean; data: AdminBlogDetail }> {
+  return apiFetch<{ success: boolean; data: AdminBlogDetail }>(`/api/v1/admin/blogs/${encodeURIComponent(id)}`);
+}
+
+export async function createAdminBlog(payload: CreateAdminBlogPayload): Promise<{ success: boolean; data: AdminBlogDetail }> {
+  return apiFetch<{ success: boolean; data: AdminBlogDetail }>("/api/v1/admin/blogs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminBlog(id: string, payload: UpdateAdminBlogPayload): Promise<{ success: boolean; data: AdminBlogDetail }> {
+  return apiFetch<{ success: boolean; data: AdminBlogDetail }>(`/api/v1/admin/blogs/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminBlog(id: string): Promise<{ success: boolean; message?: string }> {
+  return apiFetch<{ success: boolean; message?: string }>(`/api/v1/admin/blogs/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function updateAdminBlogStatus(
+  id: string,
+  status: "DRAFT" | "PUBLISHED" | "DELETED" | "SCHEDULED"
+): Promise<{ success: boolean; data: AdminBlogDetail }> {
+  return apiFetch<{ success: boolean; data: AdminBlogDetail }>(`/api/v1/admin/blogs/${encodeURIComponent(id)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+export async function toggleAdminBlogFeatured(
+  id: string,
+  isFeatured: boolean
+): Promise<{ success: boolean; data: AdminBlogDetail }> {
+  return apiFetch<{ success: boolean; data: AdminBlogDetail }>(`/api/v1/admin/blogs/${encodeURIComponent(id)}/featured`, {
+    method: "PATCH",
+    body: JSON.stringify({ isFeatured }),
+  });
+}
+
+export async function getAdminBlogDashboardStats(): Promise<{ success: boolean; data: AdminBlogDashboardStats }> {
+  return apiFetch<{ success: boolean; data: AdminBlogDashboardStats }>("/api/v1/admin/blogs/dashboard");
+}
+
+export async function getAdminBlogCategories(params?: {
+  page?: number;
+  limit?: number;
+  status?: string;
+  search?: string;
+}): Promise<{ success: boolean; data: AdminBlogCategory[]; meta?: Record<string, unknown> }> {
+  const query = new URLSearchParams();
+  if (params?.page) query.set("page", String(params.page));
+  if (params?.limit) query.set("limit", String(params.limit));
+  if (params?.status) query.set("status", params.status);
+  if (params?.search) query.set("search", params.search);
+
+  const qs = query.toString();
+  return apiFetch<{ success: boolean; data: AdminBlogCategory[]; meta?: Record<string, unknown> }>(
+    `/api/v1/admin/blog-categories${qs ? `?${qs}` : ""}`
+  );
+}
+
+export async function createAdminBlogCategory(payload: {
+  name: string;
+  slug?: string;
+  description?: string;
+  status?: "ACTIVE" | "INACTIVE";
+  sortOrder?: number;
+}): Promise<{ success: boolean; data: AdminBlogCategory }> {
+  return apiFetch<{ success: boolean; data: AdminBlogCategory }>("/api/v1/admin/blog-categories", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminBlogCategory(
+  id: string,
+  payload: {
+    name?: string;
+    slug?: string;
+    description?: string;
+    status?: "ACTIVE" | "INACTIVE";
+    sortOrder?: number;
+  }
+): Promise<{ success: boolean; data: AdminBlogCategory }> {
+  return apiFetch<{ success: boolean; data: AdminBlogCategory }>(`/api/v1/admin/blog-categories/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminBlogCategory(id: string): Promise<{ success: boolean; message?: string }> {
+  return apiFetch<{ success: boolean; message?: string }>(`/api/v1/admin/blog-categories/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }
 

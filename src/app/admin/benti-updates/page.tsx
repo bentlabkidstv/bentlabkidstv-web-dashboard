@@ -1,10 +1,9 @@
 "use client";
 
-import React, { useState, useMemo, Suspense } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
-  Newspaper,
   Search,
   Plus,
   Edit2,
@@ -12,33 +11,78 @@ import {
   Eye,
   BookOpen,
   Tag,
-  User,
   Calendar,
   Clock,
   CheckCircle2,
-  AlertCircle,
   X,
   ChevronRight,
-  Sparkles,
-  Bold,
-  Italic,
-  List,
-  Quote,
   LayoutGrid,
   Table as TableIcon,
   RotateCcw,
-  Image as ImageIcon,
   Flame,
 } from "lucide-react";
 import { ToastContainer, ToastItem } from "@/components/Toast";
 import {
   BlogPost,
-  INITIAL_BLOG_POSTS,
-  INITIAL_BLOG_CATEGORIES,
-  INITIAL_BLOG_AUTHORS,
-  generateSlug,
-  estimateReadTime,
+  BlogCategory,
 } from "@/lib/benti-updates-data";
+import {
+  getAdminBlogs,
+  getAdminBlog,
+  deleteAdminBlog,
+  updateAdminBlogStatus,
+  getAdminBlogDashboardStats,
+  getAdminBlogCategories,
+  resolveAssetUrl,
+  AdminBlogItem,
+  AdminBlogDashboardStats,
+  type ApiError,
+} from "@/lib/api";
+
+function stripHtml(html: string): string {
+  if (!html) return "";
+  return html.replace(/<[^>]*>/g, "").trim();
+}
+
+function isHtml(content: string): boolean {
+  if (!content) return false;
+  return /<\/?[a-z][\s\S]*>/i.test(content);
+}
+
+function mapApiBlogToUi(b: AdminBlogItem): BlogPost {
+  const statusMap: Record<string, "Published" | "Draft" | "Scheduled"> = {
+    PUBLISHED: "Published",
+    DRAFT: "Draft",
+    SCHEDULED: "Scheduled",
+  };
+  const rawExcerpt = b.excerpt || "";
+  const rawContent = ((b as unknown as Record<string, unknown>).content as string) || "";
+  const cleanExcerpt = stripHtml(rawExcerpt);
+
+  return {
+    id: b.id,
+    title: b.title,
+    slug: b.slug,
+    featuredImage: b.coverImage || PRESET_IMAGES[0].url,
+    excerpt: cleanExcerpt || stripHtml(rawContent).slice(0, 160),
+    body: rawContent || rawExcerpt || "",
+    categoryId: b.category?.id || "cat-1",
+    categoryName: b.category?.name || "General",
+    authorId: b.author?.id || "author-1",
+    authorName: b.author?.name || "Editorial Team",
+    authorAvatar: b.author?.image || PRESET_AVATARS[0],
+    authorRole: "Author",
+    status: statusMap[b.status] || "Draft",
+    publishedAt: b.publishedAt
+      ? new Date(b.publishedAt).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })
+      : "",
+    scheduledDate: b.status === "SCHEDULED" && b.publishedAt ? b.publishedAt : undefined,
+    readTime: b.readTimeMinutes ? `${b.readTimeMinutes} min read` : "3 min read",
+    tags: Array.isArray(b.tags) && b.tags.length > 0 ? b.tags : ["Parenting"],
+    views: b.readCount || 0,
+    createdAt: b.createdAt ? b.createdAt.split("T")[0] : "",
+  };
+}
 
 // ─── Preset Images & Avatars ──────────────────────────────────────────────────
 
@@ -77,9 +121,36 @@ export default function BentiUpdatesPage() {
 
 function BentiUpdatesContent() {
   // ─── Data State ─────────────────────────────────────────────────────────────
-  const [posts, setPosts] = useState<BlogPost[]>(INITIAL_BLOG_POSTS);
-  const [categories] = useState(INITIAL_BLOG_CATEGORIES);
-  const [authors] = useState(INITIAL_BLOG_AUTHORS);
+  const [posts, setPosts] = useState<BlogPost[]>([]);
+  const [categories, setCategories] = useState<BlogCategory[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [dashboardStats, setDashboardStats] = useState<AdminBlogDashboardStats | null>(null);
+
+  // Dynamic authors list (current logged in admin + any authors referenced in posts)
+  const authors = useMemo(() => {
+    const currentAdminName =
+      (typeof window !== "undefined" ? localStorage.getItem("user_name") : null) ||
+      "Admin Team";
+    const map = new Map<string, { id: string; name: string; role: string; avatar: string }>();
+    map.set("admin-self", {
+      id: "admin-self",
+      name: currentAdminName,
+      role: "Administrator",
+      avatar: PRESET_AVATARS[0],
+    });
+    posts.forEach((p) => {
+      if (p.authorId && !map.has(p.authorId)) {
+        map.set(p.authorId, {
+          id: p.authorId,
+          name: p.authorName || "Author",
+          role: p.authorRole || "Contributor",
+          avatar: p.authorAvatar || PRESET_AVATARS[0],
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [posts]);
 
   // ─── Filter & Search State ──────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -90,54 +161,142 @@ function BentiUpdatesContent() {
 
   // ─── Toast Feedback ─────────────────────────────────────────────────────────
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const addToast = (type: "success" | "error" | "info", message: string) => {
-    const id = Math.random().toString(36).substring(2, 9);
+  const toastCounterRef = useRef(0);
+  const addToast = useCallback((type: "success" | "error" | "info", message: string) => {
+    toastCounterRef.current += 1;
+    const id = `toast-${toastCounterRef.current}-${type}`;
     setToasts((prev) => [...prev, { id, type, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
-  };
-  const removeToast = (id: string) => {
+  }, []);
+  const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // ─── Backend Data Fetch on Mount ───────────────────────────────────────────
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadInitialData = async () => {
+      try {
+        const [blogsRes, categoriesRes, statsRes] = await Promise.allSettled([
+          getAdminBlogs(),
+          getAdminBlogCategories(),
+          getAdminBlogDashboardStats(),
+        ]);
+
+        if (!isMounted) return;
+
+        if (blogsRes.status === "fulfilled" && Array.isArray(blogsRes.value?.data)) {
+          const mapped = blogsRes.value.data.map(mapApiBlogToUi);
+          setPosts(mapped);
+        } else if (blogsRes.status === "fulfilled") {
+          setPosts([]);
+        }
+
+        if (categoriesRes.status === "fulfilled" && Array.isArray(categoriesRes.value?.data)) {
+          const colors: Array<"emerald" | "amber" | "blue" | "rose" | "purple" | "indigo"> = [
+            "emerald", "amber", "blue", "rose", "purple", "indigo",
+          ];
+          setCategories(
+            categoriesRes.value.data.map((c, idx) => ({
+              id: c.id,
+              name: c.name,
+              slug: c.slug,
+              description: c.description || "",
+              color: colors[idx % colors.length],
+              postCount: c.blogCount || 0,
+              createdAt: c.createdAt || "",
+            }))
+          );
+        } else if (categoriesRes.status === "fulfilled") {
+          setCategories([]);
+        }
+
+        if (statsRes.status === "fulfilled" && statsRes.value?.data) {
+          setDashboardStats(statsRes.value.data);
+        }
+      } catch {
+        setPosts([]);
+        setCategories([]);
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void loadInitialData();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleManualRefresh = async () => {
+    setIsLoading(true);
+    try {
+      const [blogsRes, categoriesRes, statsRes] = await Promise.allSettled([
+        getAdminBlogs(),
+        getAdminBlogCategories(),
+        getAdminBlogDashboardStats(),
+      ]);
+
+      if (blogsRes.status === "fulfilled" && Array.isArray(blogsRes.value?.data)) {
+        const mapped = blogsRes.value.data.map(mapApiBlogToUi);
+        setPosts(mapped);
+      } else if (blogsRes.status === "fulfilled") {
+        setPosts([]);
+      }
+
+      if (categoriesRes.status === "fulfilled" && Array.isArray(categoriesRes.value?.data)) {
+        const colors: Array<"emerald" | "amber" | "blue" | "rose" | "purple" | "indigo"> = [
+          "emerald", "amber", "blue", "rose", "purple", "indigo",
+        ];
+        setCategories(
+          categoriesRes.value.data.map((c, idx) => ({
+            id: c.id,
+            name: c.name,
+            slug: c.slug,
+            description: c.description || "",
+            color: colors[idx % colors.length],
+            postCount: c.blogCount || 0,
+            createdAt: c.createdAt || "",
+          }))
+        );
+      } else if (categoriesRes.status === "fulfilled") {
+        setCategories([]);
+      }
+
+      if (statsRes.status === "fulfilled" && statsRes.value?.data) {
+        setDashboardStats(statsRes.value.data);
+      }
+      addToast("success", "Refreshed updates and metrics.");
+    } catch {
+      addToast("error", "Failed to refresh updates.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   // ─── Modals State ───────────────────────────────────────────────────────────
-  const [isPostModalOpen, setIsPostModalOpen] = useState(false);
-  const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
   const [deletingPost, setDeletingPost] = useState<BlogPost | null>(null);
   const [previewingPost, setPreviewingPost] = useState<BlogPost | null>(null);
 
-  // Form State
-  const [postTitle, setPostTitle] = useState("");
-  const [postSlug, setPostSlug] = useState("");
-  const [postFeaturedImage, setPostFeaturedImage] = useState("");
-  const [postCategoryId, setPostCategoryId] = useState("");
-  const [postAuthorId, setPostAuthorId] = useState("");
-  const [postExcerpt, setPostExcerpt] = useState("");
-  const [postBody, setPostBody] = useState("");
-  const [postStatus, setPostStatus] = useState<"Published" | "Draft" | "Scheduled">("Published");
-  const [postScheduledDate, setPostScheduledDate] = useState("");
-  const [postTags, setPostTags] = useState("");
-  const [postBodyTab, setPostBodyTab] = useState<"edit" | "preview">("edit");
-  const [postFormError, setPostFormError] = useState("");
-
   // ─── Metrics ────────────────────────────────────────────────────────────────
-  const totalPublishedPosts = useMemo(
-    () => posts.filter((p) => p.status === "Published").length,
-    [posts]
-  );
-  const totalDraftPosts = useMemo(
-    () => posts.filter((p) => p.status === "Draft").length,
-    [posts]
-  );
-  const totalScheduledPosts = useMemo(
-    () => posts.filter((p) => p.status === "Scheduled").length,
-    [posts]
-  );
-  const totalViews = useMemo(
-    () => posts.reduce((acc, p) => acc + (p.views || 0), 0),
-    [posts]
-  );
+  const totalPublishedPosts =
+    dashboardStats?.overview?.publishedBlogs ??
+    posts.filter((p) => p.status === "Published").length;
+  const totalDraftPosts =
+    dashboardStats?.overview?.draftBlogs ??
+    posts.filter((p) => p.status === "Draft").length;
+  const totalScheduledPosts =
+    dashboardStats?.overview?.scheduledBlogs ??
+    posts.filter((p) => p.status === "Scheduled").length;
+  const totalViews =
+    dashboardStats?.overview?.totalReads ??
+    posts.reduce((acc, p) => acc + (p.views || 0), 0);
 
   // ─── Filtered Posts ─────────────────────────────────────────────────────────
   const filteredPosts = useMemo(() => {
@@ -167,194 +326,99 @@ function BentiUpdatesContent() {
     });
   }, [posts, selectedCategoryFilter, selectedAuthorFilter, selectedStatusFilter, searchQuery]);
 
-  // ─── Modal Handlers ─────────────────────────────────────────────────────────
-  const openCreatePostModal = () => {
-    setEditingPost(null);
-    setPostTitle("");
-    setPostSlug("");
-    setPostFeaturedImage(PRESET_IMAGES[0].url);
-    setPostCategoryId(categories[0]?.id || "");
-    setPostAuthorId(authors[0]?.id || "");
-    setPostExcerpt("");
-    setPostBody("");
-    setPostStatus("Published");
-    setPostScheduledDate("");
-    setPostTags("Parenting, Faith, Learning");
-    setPostBodyTab("edit");
-    setPostFormError("");
-    setIsPostModalOpen(true);
-  };
-
-  const openEditPostModal = (post: BlogPost) => {
-    setEditingPost(post);
-    setPostTitle(post.title);
-    setPostSlug(post.slug);
-    setPostFeaturedImage(post.featuredImage);
-    setPostCategoryId(post.categoryId);
-    setPostAuthorId(post.authorId);
-    setPostExcerpt(post.excerpt);
-    setPostBody(post.body);
-    setPostStatus(post.status);
-    setPostScheduledDate(post.scheduledDate || "");
-    setPostTags(post.tags.join(", "));
-    setPostBodyTab("edit");
-    setPostFormError("");
-    setIsPostModalOpen(true);
-  };
-
-  const handlePostTitleChange = (val: string) => {
-    setPostTitle(val);
-    if (!editingPost || !postSlug) {
-      setPostSlug(generateSlug(val));
-    }
-  };
-
-  const insertBodyFormatting = (prefix: string, suffix: string = "") => {
-    setPostBody((prev) => `${prev}\n${prefix}Text${suffix}\n`);
-  };
-
-  const handleSavePost = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!postTitle.trim()) {
-      setPostFormError("Please enter an article title.");
-      return;
-    }
-    if (!postFeaturedImage.trim()) {
-      setPostFormError("Please provide a featured image URL.");
-      return;
-    }
-    if (!postBody.trim()) {
-      setPostFormError("Article body content cannot be empty.");
-      return;
-    }
-
-    const selectedCategory = categories.find((c) => c.id === postCategoryId) || categories[0];
-    const selectedAuthor = authors.find((a) => a.id === postAuthorId) || authors[0];
-    const generatedExcerpt =
-      postExcerpt.trim() ||
-      postBody
-        .replace(/[#*>\-_`]/g, "")
-        .trim()
-        .slice(0, 160) + "...";
-
-    const parsedTags = postTags
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-
-    const todayStr = new Intl.DateTimeFormat("en-US", {
-      month: "short",
-      day: "2-digit",
-      year: "numeric",
-    }).format(new Date());
-
-    if (editingPost) {
-      setPosts((prev) =>
-        prev.map((p) =>
-          p.id === editingPost.id
-            ? {
-                ...p,
-                title: postTitle.trim(),
-                slug: postSlug.trim() || generateSlug(postTitle),
-                featuredImage: postFeaturedImage.trim(),
-                categoryId: selectedCategory?.id || "cat-1",
-                categoryName: selectedCategory?.name || "General",
-                authorId: selectedAuthor?.id || "author-1",
-                authorName: selectedAuthor?.name || "Staff",
-                authorAvatar: selectedAuthor?.avatar || "",
-                authorRole: selectedAuthor?.role || "Writer",
-                excerpt: generatedExcerpt,
-                body: postBody,
-                status: postStatus,
-                scheduledDate: postStatus === "Scheduled" ? postScheduledDate : undefined,
-                readTime: estimateReadTime(postBody),
-                tags: parsedTags.length > 0 ? parsedTags : ["General"],
-              }
-            : p
-        )
-      );
-      addToast("success", `Updated article "${postTitle}"`);
-    } else {
-      const newPost: BlogPost = {
-        id: `post-${Date.now()}`,
-        title: postTitle.trim(),
-        slug: postSlug.trim() || generateSlug(postTitle),
-        featuredImage: postFeaturedImage.trim(),
-        categoryId: selectedCategory?.id || "cat-1",
-        categoryName: selectedCategory?.name || "General",
-        authorId: selectedAuthor?.id || "author-1",
-        authorName: selectedAuthor?.name || "Staff",
-        authorAvatar: selectedAuthor?.avatar || "",
-        authorRole: selectedAuthor?.role || "Writer",
-        excerpt: generatedExcerpt,
-        body: postBody,
-        status: postStatus,
-        publishedAt: todayStr,
-        scheduledDate: postStatus === "Scheduled" ? postScheduledDate : undefined,
-        readTime: estimateReadTime(postBody),
-        tags: parsedTags.length > 0 ? parsedTags : ["General"],
-        views: 0,
-        createdAt: new Date().toISOString().split("T")[0],
-      };
-
-      setPosts((prev) => [newPost, ...prev]);
-      addToast("success", `Created new article "${postTitle}"`);
-    }
-
-    setIsPostModalOpen(false);
-  };
-
-  const handleDeletePostConfirm = () => {
+  const handleDeletePostConfirm = async () => {
     if (!deletingPost) return;
-    setPosts((prev) => prev.filter((p) => p.id !== deletingPost.id));
-    addToast("info", `Deleted "${deletingPost.title}"`);
-    setDeletingPost(null);
+    setIsDeleting(true);
+    try {
+      await deleteAdminBlog(deletingPost.id);
+      setPosts((prev) => prev.filter((p) => p.id !== deletingPost.id));
+      addToast("info", `Deleted "${deletingPost.title}"`);
+      setDeletingPost(null);
+    } catch (err: unknown) {
+      const apiErr = err as ApiError;
+      addToast("error", apiErr?.message || "Failed to delete article");
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
-  const handleTogglePostStatus = (post: BlogPost) => {
+  const handleTogglePostStatus = async (post: BlogPost) => {
     const nextStatus = post.status === "Published" ? "Draft" : "Published";
-    setPosts((prev) =>
-      prev.map((p) => (p.id === post.id ? { ...p, status: nextStatus } : p))
-    );
-    addToast(
-      "success",
-      `"${post.title}" is now ${nextStatus === "Published" ? "Published" : "in Drafts"}`
-    );
+    const apiStatus = nextStatus === "Published" ? "PUBLISHED" : "DRAFT";
+    try {
+      await updateAdminBlogStatus(post.id, apiStatus);
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, status: nextStatus } : p))
+      );
+      addToast(
+        "success",
+        `"${post.title}" is now ${nextStatus === "Published" ? "Published" : "in Drafts"}`
+      );
+    } catch (err: unknown) {
+      const apiErr = err as ApiError;
+      addToast("error", apiErr?.message || "Failed to update article status");
+    }
+  };
+
+  const handleOpenPreview = async (post: BlogPost) => {
+    setPreviewingPost(post);
+    try {
+      const res = await getAdminBlog(post.id);
+      if (res?.data?.content) {
+        setPreviewingPost((prev) =>
+          prev && prev.id === post.id ? { ...prev, body: res.data.content } : prev
+        );
+      }
+    } catch {
+      // keep existing
+    }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-h-full p-6 sm:p-8 lg:p-10 space-y-8 font-sans relative">
+      <ToastContainer toasts={toasts} onClose={removeToast} />
+
       {/* ── Breadcrumbs & Header ── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <nav className="flex items-center gap-1.5 text-xs text-zinc-600 font-semibold mb-1">
+          <nav className="flex items-center gap-1.5 text-xs text-zinc-600 font-semibold mb-2">
             <Link href="/admin/parents" className="hover:text-zinc-800 transition-colors">
               Parent Space
             </Link>
             <ChevronRight className="w-3.5 h-3.5 text-zinc-600" />
             <span className="text-zinc-900 font-extrabold">Benti Updates</span>
           </nav>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <h1 className="text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight">
               Benti Updates
             </h1>
-            <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 bg-[#FFF0F2] text-[#B31046] rounded-full">
+            <span className="text-xs font-black uppercase tracking-wider px-3 py-1 bg-[#FFF0F2] text-[#B31046] rounded-full border border-[#B31046]/10">
               {posts.length} Articles
             </span>
           </div>
-          <p className="text-xs sm:text-sm font-medium text-zinc-500 mt-1">
+          <p className="text-xs sm:text-sm font-medium text-zinc-500 mt-1.5">
             Publish parenting insights, faith devotions, and articles for parents.
           </p>
         </div>
 
         {/* Primary Action Button */}
-        <button
-          onClick={openCreatePostModal}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#B31046] hover:bg-[#960d3a] text-white font-extrabold text-xs shadow-md shadow-[#B31046]/20 transition-all cursor-pointer self-start md:self-auto"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          Create Article
-        </button>
+        <div className="flex items-center gap-2 self-start md:self-auto">
+          <button
+            onClick={() => void handleManualRefresh()}
+            disabled={isLoading}
+            title="Refresh articles"
+            className="p-2.5 rounded-full bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition-all cursor-pointer shadow-xs disabled:opacity-50"
+          >
+            <RotateCcw className={`w-4 h-4 ${isLoading ? "animate-spin text-[#B31046]" : ""}`} />
+          </button>
+          <Link
+            href="/admin/benti-updates/new"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#B31046] hover:bg-[#960d3a] text-white font-extrabold text-xs shadow-md shadow-[#B31046]/20 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            Create Article
+          </Link>
+        </div>
       </div>
 
       {/* ── Metric Overview Cards ── */}
@@ -368,10 +432,14 @@ function BentiUpdatesContent() {
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-600">
               Published Posts
             </span>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-2xl font-black text-zinc-900">{totalPublishedPosts}</span>
-              <span className="text-xs text-zinc-600 font-semibold">/ {posts.length} total</span>
-            </div>
+            {isLoading ? (
+              <div className="h-7 w-12 bg-zinc-200 rounded-md mt-1 animate-pulse" />
+            ) : (
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="text-2xl font-black text-zinc-900">{totalPublishedPosts}</span>
+                <span className="text-xs text-zinc-600 font-semibold">/ {posts.length} total</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -384,12 +452,16 @@ function BentiUpdatesContent() {
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-600">
               Drafts & Scheduled
             </span>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-2xl font-black text-zinc-900">
-                {totalDraftPosts + totalScheduledPosts}
-              </span>
-              <span className="text-xs text-amber-600 font-semibold font-medium">In review</span>
-            </div>
+            {isLoading ? (
+              <div className="h-7 w-12 bg-zinc-200 rounded-md mt-1 animate-pulse" />
+            ) : (
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="text-2xl font-black text-zinc-900">
+                  {totalDraftPosts + totalScheduledPosts}
+                </span>
+                <span className="text-xs text-amber-600 font-semibold font-medium">In review</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -402,10 +474,14 @@ function BentiUpdatesContent() {
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-600">
               Article Reads
             </span>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-2xl font-black text-zinc-900">{totalViews.toLocaleString()}</span>
-              <span className="text-xs text-[#B31046] font-semibold">total views</span>
-            </div>
+            {isLoading ? (
+              <div className="h-7 w-12 bg-zinc-200 rounded-md mt-1 animate-pulse" />
+            ) : (
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="text-2xl font-black text-zinc-900">{totalViews.toLocaleString()}</span>
+                <span className="text-xs text-[#B31046] font-semibold">total views</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -424,10 +500,14 @@ function BentiUpdatesContent() {
               </span>
               <ChevronRight className="w-3.5 h-3.5 text-zinc-600 group-hover:text-blue-600 transition-colors" />
             </div>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-2xl font-black text-zinc-900">{categories.length}</span>
-              <span className="text-xs text-blue-600 font-semibold">Manage &rarr;</span>
-            </div>
+            {isLoading ? (
+              <div className="h-7 w-10 bg-zinc-200 rounded-md mt-1 animate-pulse" />
+            ) : (
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="text-2xl font-black text-zinc-900">{categories.length}</span>
+                <span className="text-xs text-blue-600 font-semibold">Manage &rarr;</span>
+              </div>
+            )}
           </div>
         </Link>
       </div>
@@ -538,24 +618,110 @@ function BentiUpdatesContent() {
         </div>
       </div>
 
-      {/* ── Posts Listing ── */}
-      {filteredPosts.length === 0 ? (
-        <div className="bg-white rounded-2xl p-12 text-center border border-zinc-100 shadow-xs">
-          <div className="w-14 h-14 bg-zinc-100 text-zinc-400 rounded-2xl flex items-center justify-center mx-auto mb-3">
-            <Newspaper className="w-7 h-7" />
-          </div>
-          <h3 className="text-base font-extrabold text-zinc-800">No blog posts found</h3>
-          <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto">
-            No articles match your search or filter criteria. Try clearing filters or create a new article.
-          </p>
-          <button
-            onClick={openCreatePostModal}
-            className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-[#B31046] hover:bg-[#960d3a] text-white rounded-full text-xs font-bold transition-all cursor-pointer shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Write First Article
-          </button>
+      {/* ── Posts Listing / Loading / Empty State ── */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {Array.from({ length: 6 }).map((_, n) => (
+            <div
+              key={n}
+              className="bg-white rounded-2xl border border-zinc-100 overflow-hidden shadow-xs animate-pulse"
+            >
+              <div className="aspect-video w-full bg-zinc-200" />
+              <div className="p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="h-4 w-20 bg-zinc-200 rounded-md" />
+                  <div className="h-4 w-14 bg-zinc-100 rounded-md" />
+                </div>
+                <div className="h-5 w-5/6 bg-zinc-200 rounded-md" />
+                <div className="h-3.5 w-full bg-zinc-100 rounded-md" />
+                <div className="h-3.5 w-2/3 bg-zinc-100 rounded-md" />
+                <div className="pt-4 mt-2 border-t border-zinc-100 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-6 h-6 rounded-full bg-zinc-200" />
+                    <div className="h-3.5 w-20 bg-zinc-100 rounded-md" />
+                  </div>
+                  <div className="h-4 w-16 bg-zinc-100 rounded-md" />
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
+      ) : filteredPosts.length === 0 ? (
+        posts.length === 0 ? (
+          /* Completely Empty Database State */
+          <div className="bg-white rounded-3xl p-8 sm:p-14 border border-zinc-100 shadow-xs flex flex-col items-center justify-center text-center max-w-2xl mx-auto">
+            <div className="w-20 h-20 rounded-3xl bg-[#FFF0F2] border border-[#B31046]/10 flex items-center justify-center text-[#B31046] mb-5 shadow-inner">
+              <BookOpen className="w-10 h-10" />
+            </div>
+            <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 bg-zinc-100 text-zinc-600 rounded-full mb-3">
+              Database Empty
+            </span>
+            <h2 className="text-xl sm:text-2xl font-black text-zinc-900 tracking-tight">
+              No Benti Updates in Database
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-500 mt-2 max-w-md leading-relaxed">
+              There are currently no articles in the database. Share inspiring parenting insights, faith devotions, and activities with parents using BentLab Kids.
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-center gap-3 mt-6 w-full sm:w-auto">
+              <Link
+                href="/admin/benti-updates/new"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-[#B31046] hover:bg-[#960d3a] text-white rounded-full text-xs font-bold transition-all shadow-md hover:shadow-lg cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create First Article</span>
+              </Link>
+              <Link
+                href="/admin/benti-updates/categories"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-full text-xs font-bold transition-all cursor-pointer"
+              >
+                <Tag className="w-4 h-4" />
+                <span>Manage Categories</span>
+              </Link>
+            </div>
+
+            {/* Quick 3-Step Guide */}
+            <div className="mt-8 pt-6 border-t border-zinc-100 grid grid-cols-1 sm:grid-cols-3 gap-4 text-left w-full">
+              <div className="bg-zinc-50/70 p-3.5 rounded-2xl border border-zinc-100">
+                <span className="text-[10px] font-black text-[#B31046] uppercase tracking-wider block mb-1">Step 1</span>
+                <p className="text-xs font-bold text-zinc-800">Set Topics</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5">Define categories like Faith, Parenting, and Health.</p>
+              </div>
+              <div className="bg-zinc-50/70 p-3.5 rounded-2xl border border-zinc-100">
+                <span className="text-[10px] font-black text-[#B31046] uppercase tracking-wider block mb-1">Step 2</span>
+                <p className="text-xs font-bold text-zinc-800">Draft Content</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5">Write engaging articles with rich Markdown.</p>
+              </div>
+              <div className="bg-zinc-50/70 p-3.5 rounded-2xl border border-zinc-100">
+                <span className="text-[10px] font-black text-[#B31046] uppercase tracking-wider block mb-1">Step 3</span>
+                <p className="text-xs font-bold text-zinc-800">Publish or Schedule</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5">Launch now or set a future release date.</p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Search Empty State */
+          <div className="bg-white rounded-2xl p-12 text-center border border-zinc-100 shadow-xs max-w-md mx-auto">
+            <div className="w-14 h-14 bg-zinc-100 text-zinc-400 rounded-2xl flex items-center justify-center mx-auto mb-3">
+              <Search className="w-7 h-7" />
+            </div>
+            <h3 className="text-base font-extrabold text-zinc-800">No matching articles found</h3>
+            <p className="text-xs text-zinc-500 mt-1">
+              No articles match your current search or filter criteria. Try adjusting your query or resetting filters.
+            </p>
+            <button
+              onClick={() => {
+                setSearchQuery("");
+                setSelectedCategoryFilter("All");
+                setSelectedAuthorFilter("All");
+                setSelectedStatusFilter("All");
+              }}
+              className="mt-4 px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-full text-xs font-bold transition-all cursor-pointer"
+            >
+              Reset All Filters
+            </button>
+          </div>
+        )
       ) : viewMode === "grid" ? (
         /* GRID VIEW */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -573,7 +739,7 @@ function BentiUpdatesContent() {
                 {/* Featured Image */}
                 <div className="relative aspect-video w-full bg-zinc-100 overflow-hidden">
                   <Image
-                    src={post.featuredImage}
+                    src={resolveAssetUrl(post.featuredImage)}
                     alt={post.title}
                     fill
                     sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
@@ -597,7 +763,7 @@ function BentiUpdatesContent() {
 
                   {/* Quick Preview overlay */}
                   <button
-                    onClick={() => setPreviewingPost(post)}
+                    onClick={() => void handleOpenPreview(post)}
                     className="absolute bottom-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-1.5 rounded-lg bg-white/95 text-zinc-900 text-[11px] font-extrabold flex items-center gap-1.5 shadow-md backdrop-blur-xs hover:bg-white cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5 text-[#B31046]" />
@@ -623,7 +789,7 @@ function BentiUpdatesContent() {
 
                     {/* Title */}
                     <h3
-                      onClick={() => setPreviewingPost(post)}
+                      onClick={() => void handleOpenPreview(post)}
                       className="text-sm sm:text-base font-extrabold text-zinc-900 line-clamp-2 hover:text-[#B31046] cursor-pointer transition-colors leading-snug"
                     >
                       {post.title}
@@ -631,7 +797,7 @@ function BentiUpdatesContent() {
 
                     {/* Excerpt */}
                     <p className="text-xs text-zinc-500 mt-2 line-clamp-2 leading-relaxed font-medium">
-                      {post.excerpt}
+                      {stripHtml(post.excerpt)}
                     </p>
                   </div>
 
@@ -668,13 +834,13 @@ function BentiUpdatesContent() {
                           }`}
                         />
                       </button>
-                      <button
-                        onClick={() => openEditPostModal(post)}
+                      <Link
+                        href={`/admin/benti-updates/new?edit=${post.id}`}
                         title="Edit Article"
-                        className="p-1.5 text-zinc-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                        className="p-1.5 text-zinc-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center"
                       >
                         <Edit2 className="w-4 h-4" />
-                      </button>
+                      </Link>
                       <button
                         onClick={() => setDeletingPost(post)}
                         title="Delete Article"
@@ -717,7 +883,7 @@ function BentiUpdatesContent() {
                         <div className="flex items-center gap-3">
                           <div className="relative w-12 h-8 rounded-lg overflow-hidden shrink-0 bg-zinc-100 border border-zinc-200">
                             <Image
-                              src={post.featuredImage}
+                              src={resolveAssetUrl(post.featuredImage)}
                               alt={post.title}
                               fill
                               sizes="48px"
@@ -727,7 +893,7 @@ function BentiUpdatesContent() {
                           </div>
                           <div className="min-w-0">
                             <p
-                              onClick={() => setPreviewingPost(post)}
+                              onClick={() => void handleOpenPreview(post)}
                               className="font-bold text-zinc-900 truncate hover:text-[#B31046] cursor-pointer"
                             >
                               {post.title}
@@ -765,19 +931,19 @@ function BentiUpdatesContent() {
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1">
                           <button
-                            onClick={() => setPreviewingPost(post)}
+                            onClick={() => void handleOpenPreview(post)}
                             className="p-1.5 text-zinc-600 hover:text-[#B31046] hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer"
                             title="Preview"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            onClick={() => openEditPostModal(post)}
-                            className="p-1.5 text-zinc-600 hover:text-blue-600 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer"
+                          <Link
+                            href={`/admin/benti-updates/new?edit=${post.id}`}
+                            className="p-1.5 text-zinc-600 hover:text-blue-600 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center"
                             title="Edit"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
-                          </button>
+                          </Link>
                           <button
                             onClick={() => setDeletingPost(post)}
                             className="p-1.5 text-zinc-600 hover:text-rose-600 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer"
@@ -796,331 +962,6 @@ function BentiUpdatesContent() {
         </div>
       )}
 
-      {/* ── Modal: Create / Edit Article ── */}
-      {isPostModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-3xl w-full border border-zinc-200 shadow-2xl overflow-hidden my-6 max-h-[92vh] flex flex-col">
-            <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between bg-zinc-50/70 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-[#FFF0F2] text-[#B31046] flex items-center justify-center">
-                  <Newspaper className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-zinc-900">
-                    {editingPost ? "Edit Blog Article" : "Create New Blog Article"}
-                  </h3>
-                  <p className="text-[11px] text-zinc-500 font-medium">
-                    Configure featured image, category, author, and rich content.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsPostModalOpen(false)}
-                className="w-8 h-8 rounded-full hover:bg-zinc-200 text-zinc-400 hover:text-zinc-700 flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSavePost} className="p-6 overflow-y-auto space-y-5 flex-1">
-              {postFormError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  {postFormError}
-                </div>
-              )}
-
-              {/* Title & Slug */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="md:col-span-2 space-y-1">
-                  <label className="text-xs font-bold text-zinc-700">Article Title *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. 5 Bedtime Routines That Encourage Peaceful Sleep"
-                    value={postTitle}
-                    onChange={(e) => handlePostTitleChange(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-800 focus:outline-hidden focus:border-[#B31046]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-700">URL Slug</label>
-                  <input
-                    type="text"
-                    placeholder="article-slug"
-                    value={postSlug}
-                    onChange={(e) => setPostSlug(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-mono text-zinc-600 focus:outline-hidden focus:border-[#B31046]"
-                  />
-                </div>
-              </div>
-
-              {/* Category & Author */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-700">Category *</label>
-                  <select
-                    value={postCategoryId}
-                    onChange={(e) => setPostCategoryId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-800 focus:outline-hidden focus:border-[#B31046]"
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-700">Author *</label>
-                  <select
-                    value={postAuthorId}
-                    onChange={(e) => setPostAuthorId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-800 focus:outline-hidden focus:border-[#B31046]"
-                  >
-                    {authors.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({a.role})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Featured Image */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-zinc-700 flex items-center gap-1.5">
-                    <ImageIcon className="w-3.5 h-3.5 text-[#B31046]" />
-                    Featured Image URL *
-                  </label>
-                  <span className="text-[11px] text-zinc-600 font-semibold">Recommended: 16:9 ratio</span>
-                </div>
-
-                <input
-                  type="url"
-                  required
-                  placeholder="https://images.unsplash.com/photo-..."
-                  value={postFeaturedImage}
-                  onChange={(e) => setPostFeaturedImage(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-mono text-zinc-700 focus:outline-hidden focus:border-[#B31046]"
-                />
-
-                {/* Preset image suggestions */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[11px] font-bold text-zinc-600">Presets:</span>
-                  {PRESET_IMAGES.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => setPostFeaturedImage(preset.url)}
-                      className={`text-[10px] font-bold px-2 py-1 rounded-lg border transition-all cursor-pointer ${
-                        postFeaturedImage === preset.url
-                          ? "bg-[#FFF0F2] border-[#B31046] text-[#B31046]"
-                          : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100"
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Live Preview Box */}
-                {postFeaturedImage && (
-                  <div className="relative aspect-video max-h-48 w-full rounded-2xl overflow-hidden border border-zinc-200 bg-zinc-100 mt-2 shadow-inner">
-                    <Image
-                      src={postFeaturedImage}
-                      alt="Featured image preview"
-                      fill
-                      sizes="100vw"
-                      className="object-cover"
-                      unoptimized
-                    />
-                    <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/60 text-white text-[10px] font-bold backdrop-blur-xs">
-                      Live Image Preview
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Excerpt */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-zinc-700">Summary / Excerpt</label>
-                  <span className="text-[11px] text-zinc-600 font-semibold">Shown in preview cards</span>
-                </div>
-                <textarea
-                  rows={2}
-                  placeholder="A short summary that appears on the blog cards..."
-                  value={postExcerpt}
-                  onChange={(e) => setPostExcerpt(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-800 focus:outline-hidden focus:border-[#B31046]"
-                />
-              </div>
-
-              {/* Body Content with Formatting Toolbar */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-zinc-700">Body Content *</label>
-                  <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded-lg text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setPostBodyTab("edit")}
-                      className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                        postBodyTab === "edit" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-500"
-                      }`}
-                    >
-                      Editor
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPostBodyTab("preview")}
-                      className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                        postBodyTab === "preview" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-500"
-                      }`}
-                    >
-                      Preview
-                    </button>
-                  </div>
-                </div>
-
-                {postBodyTab === "edit" ? (
-                  <div className="rounded-2xl border border-zinc-200 overflow-hidden focus-within:border-[#B31046]">
-                    {/* Toolbar */}
-                    <div className="bg-zinc-50 px-3 py-1.5 border-b border-zinc-200 flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => insertBodyFormatting("## ")}
-                        className="p-1 hover:bg-zinc-200 rounded text-xs font-black text-zinc-700 cursor-pointer"
-                        title="Heading 2"
-                      >
-                        H2
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertBodyFormatting("### ")}
-                        className="p-1 hover:bg-zinc-200 rounded text-xs font-black text-zinc-700 cursor-pointer"
-                        title="Heading 3"
-                      >
-                        H3
-                      </button>
-                      <div className="w-px h-4 bg-zinc-300 mx-1" />
-                      <button
-                        type="button"
-                        onClick={() => insertBodyFormatting("**", "**")}
-                        className="p-1 hover:bg-zinc-200 rounded text-zinc-700 cursor-pointer"
-                        title="Bold"
-                      >
-                        <Bold className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertBodyFormatting("*", "*")}
-                        className="p-1 hover:bg-zinc-200 rounded text-zinc-700 cursor-pointer"
-                        title="Italic"
-                      >
-                        <Italic className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertBodyFormatting("- ")}
-                        className="p-1 hover:bg-zinc-200 rounded text-zinc-700 cursor-pointer"
-                        title="Bullet List"
-                      >
-                        <List className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertBodyFormatting("> ")}
-                        className="p-1 hover:bg-zinc-200 rounded text-zinc-700 cursor-pointer"
-                        title="Quote"
-                      >
-                        <Quote className="w-3.5 h-3.5" />
-                      </button>
-                      <div className="ml-auto text-[11px] text-zinc-600 font-mono">
-                        {estimateReadTime(postBody)}
-                      </div>
-                    </div>
-
-                    <textarea
-                      rows={8}
-                      required
-                      placeholder="Write your article body here... Use markdown or plain text with headings and lists."
-                      value={postBody}
-                      onChange={(e) => setPostBody(e.target.value)}
-                      className="w-full p-3.5 text-xs font-mono leading-relaxed text-zinc-800 placeholder-zinc-400 focus:outline-hidden"
-                    />
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-2xl border border-zinc-200 bg-zinc-50 max-h-60 overflow-y-auto">
-                    <p className="whitespace-pre-line text-xs text-zinc-700 leading-relaxed font-sans">
-                      {postBody || "Nothing written yet..."}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Status & Tags */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-700">Publication Status</label>
-                  <select
-                    value={postStatus}
-                    onChange={(e) => setPostStatus(e.target.value as any)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-800 focus:outline-hidden focus:border-[#B31046]"
-                  >
-                    <option value="Published">Published (Live immediately)</option>
-                    <option value="Draft">Draft (Save privately)</option>
-                    <option value="Scheduled">Scheduled (Future publish)</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-700">Tags (comma separated)</label>
-                  <input
-                    type="text"
-                    placeholder="Parenting, Faith, Toddlers"
-                    value={postTags}
-                    onChange={(e) => setPostTags(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-800 focus:outline-hidden focus:border-[#B31046]"
-                  />
-                </div>
-              </div>
-
-              {postStatus === "Scheduled" && (
-                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-1">
-                  <label className="text-xs font-bold text-blue-900">Scheduled Date</label>
-                  <input
-                    type="date"
-                    value={postScheduledDate}
-                    onChange={(e) => setPostScheduledDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-blue-200 text-xs bg-white text-zinc-800"
-                  />
-                </div>
-              )}
-
-              {/* Footer */}
-              <div className="pt-4 border-t border-zinc-100 flex items-center justify-end gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsPostModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#B31046] hover:bg-[#960d3a] text-white text-xs font-black shadow-md shadow-[#B31046]/20 transition-all cursor-pointer"
-                >
-                  {editingPost ? "Save Changes" : "Publish Article"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* ── Modal: Reader Preview ── */}
       {previewingPost && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -1131,16 +972,12 @@ function BentiUpdatesContent() {
                 Reader Preview
               </span>
               <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    const p = previewingPost;
-                    setPreviewingPost(null);
-                    openEditPostModal(p);
-                  }}
+                <Link
+                  href={`/admin/benti-updates/new?edit=${previewingPost.id}`}
                   className="px-3 py-1 bg-[#FFF0F2] text-[#B31046] rounded-lg text-xs font-bold hover:bg-[#ffe3e8] transition-colors cursor-pointer"
                 >
                   Edit Article
-                </button>
+                </Link>
                 <button
                   onClick={() => setPreviewingPost(null)}
                   className="w-7 h-7 rounded-full hover:bg-zinc-200 text-zinc-400 hover:text-zinc-700 flex items-center justify-center transition-colors cursor-pointer"
@@ -1153,7 +990,7 @@ function BentiUpdatesContent() {
             <div className="overflow-y-auto p-6 sm:p-8 space-y-6">
               <div className="relative aspect-video w-full rounded-2xl overflow-hidden shadow-md">
                 <Image
-                  src={previewingPost.featuredImage}
+                  src={resolveAssetUrl(previewingPost.featuredImage)}
                   alt={previewingPost.title}
                   fill
                   sizes="100vw"
@@ -1199,43 +1036,50 @@ function BentiUpdatesContent() {
 
               {previewingPost.excerpt && (
                 <div className="p-4 bg-[#FFF0F2]/60 rounded-2xl border-l-4 border-[#B31046] text-xs sm:text-sm font-semibold text-[#B31046] italic leading-relaxed">
-                  &ldquo;{previewingPost.excerpt}&rdquo;
+                  &ldquo;{stripHtml(previewingPost.excerpt)}&rdquo;
                 </div>
               )}
 
-              <div className="space-y-4 text-xs sm:text-sm leading-relaxed text-zinc-700 font-sans">
-                {previewingPost.body.split("\n\n").map((paragraph, idx) => {
-                  if (paragraph.startsWith("### ")) {
+              {isHtml(previewingPost.body) ? (
+                <div
+                  className="text-xs sm:text-sm leading-relaxed text-zinc-700 font-sans space-y-3 [&_p]:mb-3 [&_p]:leading-relaxed [&_h1]:text-xl [&_h1]:font-black [&_h1]:text-zinc-900 [&_h1]:mt-4 [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-black [&_h2]:text-zinc-900 [&_h2]:mt-4 [&_h2]:mb-2 [&_h3]:text-base [&_h3]:font-extrabold [&_h3]:text-zinc-900 [&_h3]:mt-3 [&_h3]:mb-1.5 [&_blockquote]:border-l-4 [&_blockquote]:border-[#B31046] [&_blockquote]:bg-[#FFF0F2]/40 [&_blockquote]:pl-4 [&_blockquote]:py-2 [&_blockquote]:my-3 [&_blockquote]:italic [&_blockquote]:text-[#B31046] [&_blockquote]:rounded-r-xl [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2.5 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2.5 [&_ol]:space-y-1 [&_li]:leading-relaxed [&_img]:rounded-2xl [&_img]:my-3 [&_img]:max-w-full [&_img]:shadow-sm [&_a]:text-[#B31046] [&_a]:underline [&_a]:font-bold [&_strong]:font-black [&_strong]:text-zinc-900"
+                  dangerouslySetInnerHTML={{ __html: previewingPost.body }}
+                />
+              ) : (
+                <div className="space-y-4 text-xs sm:text-sm leading-relaxed text-zinc-700 font-sans">
+                  {previewingPost.body.split("\n\n").map((paragraph, idx) => {
+                    if (paragraph.startsWith("### ")) {
+                      return (
+                        <h3 key={idx} className="text-base font-extrabold text-zinc-900 pt-2">
+                          {paragraph.replace("### ", "")}
+                        </h3>
+                      );
+                    }
+                    if (paragraph.startsWith("## ")) {
+                      return (
+                        <h2 key={idx} className="text-lg font-black text-zinc-900 pt-3">
+                          {paragraph.replace("## ", "")}
+                        </h2>
+                      );
+                    }
+                    if (paragraph.startsWith("> ")) {
+                      return (
+                        <blockquote
+                          key={idx}
+                          className="border-l-4 border-zinc-300 pl-4 my-2 italic text-zinc-600"
+                        >
+                          {paragraph.replace("> ", "")}
+                        </blockquote>
+                      );
+                    }
                     return (
-                      <h3 key={idx} className="text-base font-extrabold text-zinc-900 pt-2">
-                        {paragraph.replace("### ", "")}
-                      </h3>
+                      <p key={idx} className="whitespace-pre-line">
+                        {paragraph}
+                      </p>
                     );
-                  }
-                  if (paragraph.startsWith("## ")) {
-                    return (
-                      <h2 key={idx} className="text-lg font-black text-zinc-900 pt-3">
-                        {paragraph.replace("## ", "")}
-                      </h2>
-                    );
-                  }
-                  if (paragraph.startsWith("> ")) {
-                    return (
-                      <blockquote
-                        key={idx}
-                        className="border-l-4 border-zinc-300 pl-4 my-2 italic text-zinc-600"
-                      >
-                        {paragraph.replace("> ", "")}
-                      </blockquote>
-                    );
-                  }
-                  return (
-                    <p key={idx} className="whitespace-pre-line">
-                      {paragraph}
-                    </p>
-                  );
-                })}
-              </div>
+                  })}
+                </div>
+              )}
 
               {previewingPost.tags.length > 0 && (
                 <div className="pt-4 border-t border-zinc-100 flex flex-wrap items-center gap-1.5">
@@ -1268,16 +1112,25 @@ function BentiUpdatesContent() {
             </p>
             <div className="mt-5 flex items-center justify-center gap-2">
               <button
+                disabled={isDeleting}
                 onClick={() => setDeletingPost(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
+                disabled={isDeleting}
                 onClick={handleDeletePostConfirm}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-md shadow-rose-500/20 transition-all cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-md shadow-rose-500/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
               >
-                Delete
+                {isDeleting ? (
+                  <>
+                    <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <span>Delete</span>
+                )}
               </button>
             </div>
           </div>

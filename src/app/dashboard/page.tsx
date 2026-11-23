@@ -10,7 +10,6 @@ import {
   Package,
   TrendingUp,
   Search,
-  Bell,
   CircleUserRound,
   Plus,
   Play,
@@ -27,6 +26,7 @@ import {
 } from "@/lib/api";
 import { getStoredTickets, SupportTicket } from "@/lib/support-data";
 import DashboardSkeleton from "@/components/DashboardSkeleton";
+import NotificationBell from "@/components/NotificationBell";
 import { useAuth } from "@/lib/auth-context";
 import { Permission } from "@/lib/permissions";
 
@@ -485,11 +485,10 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-4 shrink-0">
-            {/* Bell */}
-            <button className="relative p-2 rounded-full hover:bg-zinc-100 transition-colors">
-              <Bell className="w-5 h-5 text-zinc-500" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#B31046] rounded-full" />
-            </button>
+            {/* Bell (mobile uses the shell header bell) */}
+            <div className="hidden md:block">
+              <NotificationBell />
+            </div>
 
             {/* Avatar */}
             <div className="w-9 h-9 rounded-full bg-[#FFF0F2] flex items-center justify-center cursor-pointer hover:ring-2 hover:ring-[#B31046]/30 transition-all">

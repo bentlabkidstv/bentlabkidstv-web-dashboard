@@ -23,6 +23,7 @@ import {
   X,
   UserCheck,
   MessageSquare,
+  ShieldAlert,
   Bell,
   Baby,
   Newspaper,
@@ -89,6 +90,7 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: "Parents",           href: "/admin/parents",           icon: UserCheck,     permissions: [] },
       { label: "Benti Circle",      href: "/admin/benti-circle",      icon: MessageSquare, permissions: [] },
+      { label: "Forum Moderation",  href: "/admin/forum-moderation",  icon: ShieldAlert,   permissions: [] },
       { label: "Circle Categories", href: "/admin/circle-categories", icon: Tag,           permissions: [] },
       {
         label: "Benti Updates",

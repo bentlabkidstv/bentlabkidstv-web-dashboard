@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, Suspense } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import {
   Tag,
@@ -9,7 +9,6 @@ import {
   Edit2,
   Trash2,
   ChevronRight,
-  AlertCircle,
   X,
   Layers,
   BookOpen,
@@ -18,10 +17,17 @@ import {
 import { ToastContainer, ToastItem } from "@/components/Toast";
 import {
   BlogCategory,
-  INITIAL_BLOG_CATEGORIES,
-  INITIAL_BLOG_POSTS,
+  BlogPost,
   generateSlug,
 } from "@/lib/benti-updates-data";
+import {
+  getAdminBlogCategories,
+  getAdminBlogs,
+  createAdminBlogCategory,
+  updateAdminBlogCategory,
+  deleteAdminBlogCategory,
+  type ApiError,
+} from "@/lib/api";
 
 const CATEGORY_COLOR_MAP: Record<string, { bg: string; text: string; border: string }> = {
   emerald: { bg: "bg-emerald-50", text: "text-emerald-700", border: "border-emerald-200" },
@@ -41,9 +47,12 @@ export default function BlogCategoriesPage() {
 }
 
 function BlogCategoriesContent() {
-  const [categories, setCategories] = useState<BlogCategory[]>(INITIAL_BLOG_CATEGORIES);
-  const [posts] = useState(INITIAL_BLOG_POSTS);
+  const [categories, setCategories] = useState<BlogCategory[]>([]);
+  const [posts, setPosts] = useState<BlogPost[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -59,15 +68,149 @@ function BlogCategoriesContent() {
 
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const addToast = (type: "success" | "error" | "info", message: string) => {
-    const id = Math.random().toString(36).substring(2, 9);
+  const toastCounterRef = useRef(0);
+  const addToast = useCallback((type: "success" | "error" | "info", message: string) => {
+    toastCounterRef.current += 1;
+    const id = `toast-${toastCounterRef.current}-${type}`;
     setToasts((prev) => [...prev, { id, type, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
-  };
-  const removeToast = (id: string) => {
+  }, []);
+  const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Fetch from backend on Mount
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadInitialCategories = async () => {
+      try {
+        const [catRes, blogRes] = await Promise.allSettled([
+          getAdminBlogCategories(),
+          getAdminBlogs(),
+        ]);
+        if (!isMounted) return;
+
+        if (catRes.status === "fulfilled" && Array.isArray(catRes.value?.data)) {
+          const colors: Array<BlogCategory["color"]> = ["emerald", "amber", "blue", "rose", "purple", "indigo"];
+          setCategories(
+            catRes.value.data.map((c, idx) => ({
+              id: c.id,
+              name: c.name,
+              slug: c.slug,
+              description: c.description || "",
+              color: colors[idx % colors.length],
+              postCount: c.blogCount || 0,
+              createdAt: c.createdAt ? c.createdAt.split("T")[0] : "",
+            }))
+          );
+        } else if (catRes.status === "fulfilled") {
+          setCategories([]);
+        }
+
+        if (blogRes.status === "fulfilled" && Array.isArray(blogRes.value?.data)) {
+          setPosts(
+            blogRes.value.data.map((b) => ({
+              id: b.id,
+              title: b.title,
+              slug: b.slug,
+              featuredImage: b.coverImage || "",
+              excerpt: b.excerpt || "",
+              body: "",
+              categoryId: b.category?.id || "",
+              categoryName: b.category?.name || "",
+              authorId: b.author?.id || "",
+              authorName: b.author?.name || "",
+              authorAvatar: b.author?.image || "",
+              authorRole: "Author",
+              status: (b.status === "PUBLISHED" ? "Published" : b.status === "SCHEDULED" ? "Scheduled" : "Draft") as "Published" | "Draft" | "Scheduled",
+              publishedAt: b.publishedAt || "",
+              readTime: b.readTimeMinutes ? `${b.readTimeMinutes} min read` : "3 min read",
+              tags: Array.isArray(b.tags) ? b.tags : [],
+              views: b.readCount || 0,
+              createdAt: b.createdAt ? b.createdAt.split("T")[0] : "",
+            }))
+          );
+        } else if (blogRes.status === "fulfilled") {
+          setPosts([]);
+        }
+      } catch {
+        setCategories([]);
+        setPosts([]);
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void loadInitialCategories();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleManualRefresh = async () => {
+    setIsLoading(true);
+    try {
+      const [catRes, blogRes] = await Promise.allSettled([
+        getAdminBlogCategories(),
+        getAdminBlogs(),
+      ]);
+
+      if (catRes.status === "fulfilled" && Array.isArray(catRes.value?.data)) {
+        const colors: Array<BlogCategory["color"]> = ["emerald", "amber", "blue", "rose", "purple", "indigo"];
+        setCategories(
+          catRes.value.data.map((c, idx) => ({
+            id: c.id,
+            name: c.name,
+            slug: c.slug,
+            description: c.description || "",
+            color: colors[idx % colors.length],
+            postCount: c.blogCount || 0,
+            createdAt: c.createdAt ? c.createdAt.split("T")[0] : "",
+          }))
+        );
+      } else if (catRes.status === "fulfilled") {
+        setCategories([]);
+      }
+
+      if (blogRes.status === "fulfilled" && Array.isArray(blogRes.value?.data)) {
+        setPosts(
+          blogRes.value.data.map((b) => ({
+            id: b.id,
+            title: b.title,
+            slug: b.slug,
+            featuredImage: b.coverImage || "",
+            excerpt: b.excerpt || "",
+            body: "",
+            categoryId: b.category?.id || "",
+            categoryName: b.category?.name || "",
+            authorId: b.author?.id || "",
+            authorName: b.author?.name || "",
+            authorAvatar: b.author?.image || "",
+            authorRole: "Author",
+            status: (b.status === "PUBLISHED" ? "Published" : b.status === "SCHEDULED" ? "Scheduled" : "Draft") as "Published" | "Draft" | "Scheduled",
+            publishedAt: b.publishedAt || "",
+            readTime: b.readTimeMinutes ? `${b.readTimeMinutes} min read` : "3 min read",
+            tags: Array.isArray(b.tags) ? b.tags : [],
+            views: b.readCount || 0,
+            createdAt: b.createdAt ? b.createdAt.split("T")[0] : "",
+          }))
+        );
+      } else if (blogRes.status === "fulfilled") {
+        setPosts([]);
+      }
+
+      addToast("success", "Refreshed categories.");
+    } catch {
+      addToast("error", "Failed to refresh categories.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   // Filtered categories
@@ -100,45 +243,66 @@ function BlogCategoriesContent() {
     setIsModalOpen(true);
   };
 
-  const handleSaveCategory = (e: React.FormEvent) => {
+  const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catName.trim()) {
       setFormError("Category name is required.");
       return;
     }
 
-    if (editingCategory) {
-      setCategories((prev) =>
-        prev.map((c) =>
-          c.id === editingCategory.id
-            ? {
-                ...c,
-                name: catName.trim(),
-                slug: catSlug.trim() || generateSlug(catName),
-                description: catDescription.trim(),
-                color: catColor,
-              }
-            : c
-        )
-      );
-      addToast("success", `Updated category "${catName}"`);
-    } else {
-      const newCat: BlogCategory = {
-        id: `cat-${Date.now()}`,
-        name: catName.trim(),
-        slug: catSlug.trim() || generateSlug(catName),
-        description: catDescription.trim(),
-        color: catColor,
-        postCount: 0,
-        createdAt: new Date().toISOString().split("T")[0],
-      };
-      setCategories((prev) => [...prev, newCat]);
-      addToast("success", `Added new category "${catName}"`);
+    setIsSaving(true);
+    setFormError("");
+
+    try {
+      if (editingCategory) {
+        const res = await updateAdminBlogCategory(editingCategory.id, {
+          name: catName.trim(),
+          slug: catSlug.trim() || generateSlug(catName),
+          description: catDescription.trim(),
+        });
+        setCategories((prev) =>
+          prev.map((c) =>
+            c.id === editingCategory.id
+              ? {
+                  ...c,
+                  name: res?.data?.name || catName.trim(),
+                  slug: res?.data?.slug || catSlug.trim() || generateSlug(catName),
+                  description: res?.data?.description ?? catDescription.trim(),
+                  color: catColor,
+                }
+              : c
+          )
+        );
+        addToast("success", `Updated category "${catName}"`);
+      } else {
+        const res = await createAdminBlogCategory({
+          name: catName.trim(),
+          slug: catSlug.trim() || generateSlug(catName),
+          description: catDescription.trim(),
+        });
+        const newCat: BlogCategory = {
+          id: res?.data?.id || `cat-${Date.now()}`,
+          name: res?.data?.name || catName.trim(),
+          slug: res?.data?.slug || catSlug.trim() || generateSlug(catName),
+          description: res?.data?.description ?? catDescription.trim(),
+          color: catColor,
+          postCount: 0,
+          createdAt: new Date().toISOString().split("T")[0],
+        };
+        setCategories((prev) => [...prev, newCat]);
+        addToast("success", `Added new category "${catName}"`);
+      }
+      setIsModalOpen(false);
+    } catch (err: unknown) {
+      const apiErr = err as ApiError;
+      setFormError(apiErr?.message || "Failed to save category. Please try again.");
+      addToast("error", apiErr?.message || "Failed to save category");
+    } finally {
+      setIsSaving(false);
     }
-    setIsModalOpen(false);
   };
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = async () => {
     if (!deletingCategory) return;
     const hasPosts = posts.some((p) => p.categoryId === deletingCategory.id);
     if (hasPosts) {
@@ -146,17 +310,29 @@ function BlogCategoriesContent() {
       setDeletingCategory(null);
       return;
     }
-    setCategories((prev) => prev.filter((c) => c.id !== deletingCategory.id));
-    addToast("info", `Deleted category "${deletingCategory.name}"`);
-    setDeletingCategory(null);
+
+    setIsDeleting(true);
+    try {
+      await deleteAdminBlogCategory(deletingCategory.id);
+      setCategories((prev) => prev.filter((c) => c.id !== deletingCategory.id));
+      addToast("info", `Deleted category "${deletingCategory.name}"`);
+      setDeletingCategory(null);
+    } catch (err: unknown) {
+      const apiErr = err as ApiError;
+      addToast("error", apiErr?.message || "Failed to delete category");
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-h-full p-6 sm:p-8 lg:p-10 space-y-8 font-sans relative">
+      <ToastContainer toasts={toasts} onClose={removeToast} />
+
       {/* ── Breadcrumbs & Header ── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <nav className="flex items-center gap-1.5 text-xs text-zinc-600 font-semibold mb-1">
+          <nav className="flex items-center gap-1.5 text-xs text-zinc-600 font-semibold mb-2">
             <Link href="/admin/parents" className="hover:text-zinc-800 transition-colors">
               Parent Space
             </Link>
@@ -167,26 +343,37 @@ function BlogCategoriesContent() {
             <ChevronRight className="w-3.5 h-3.5 text-zinc-600" />
             <span className="text-zinc-900 font-extrabold">Categories</span>
           </nav>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <h1 className="text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight">
               Blog Categories
             </h1>
-            <span className="text-xs font-black uppercase tracking-wider px-2.5 py-1 bg-[#FFF0F2] text-[#B31046] rounded-full">
+            <span className="text-xs font-black uppercase tracking-wider px-3 py-1 bg-[#FFF0F2] text-[#B31046] rounded-full border border-[#B31046]/10">
               {categories.length} Topics
             </span>
           </div>
-          <p className="text-xs sm:text-sm font-medium text-zinc-500 mt-1">
+          <p className="text-xs sm:text-sm font-medium text-zinc-500 mt-1.5">
             Organize Benti Updates articles into clear, meaningful topical collections.
           </p>
         </div>
 
-        <button
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#B31046] hover:bg-[#960d3a] text-white font-extrabold text-xs shadow-md shadow-[#B31046]/20 transition-all cursor-pointer self-start md:self-auto"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          Add Category
-        </button>
+        {/* Action Controls */}
+        <div className="flex items-center gap-2 self-start md:self-auto">
+          <button
+            onClick={() => void handleManualRefresh()}
+            disabled={isLoading}
+            title="Refresh categories"
+            className="p-2.5 rounded-full bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition-all cursor-pointer shadow-xs disabled:opacity-50"
+          >
+            <RotateCcw className={`w-4 h-4 ${isLoading ? "animate-spin text-[#B31046]" : ""}`} />
+          </button>
+          <button
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#B31046] hover:bg-[#960d3a] text-white font-extrabold text-xs shadow-md shadow-[#B31046]/20 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            Add Category
+          </button>
+        </div>
       </div>
 
       {/* ── Metric Cards ── */}
@@ -199,7 +386,11 @@ function BlogCategoriesContent() {
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-600">
               Total Categories
             </span>
-            <p className="text-2xl font-black text-zinc-900 mt-0.5">{categories.length}</p>
+            {isLoading ? (
+              <div className="h-7 w-10 bg-zinc-200 rounded-md mt-1 animate-pulse" />
+            ) : (
+              <p className="text-2xl font-black text-zinc-900 mt-0.5">{categories.length}</p>
+            )}
           </div>
         </div>
 
@@ -211,9 +402,13 @@ function BlogCategoriesContent() {
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-600">
               Assigned Articles
             </span>
-            <p className="text-2xl font-black text-zinc-900 mt-0.5">
-              {categories.reduce((acc, c) => acc + c.postCount, 0)}
-            </p>
+            {isLoading ? (
+              <div className="h-7 w-10 bg-zinc-200 rounded-md mt-1 animate-pulse" />
+            ) : (
+              <p className="text-2xl font-black text-zinc-900 mt-0.5">
+                {categories.reduce((acc, c) => acc + c.postCount, 0)}
+              </p>
+            )}
           </div>
         </div>
 
@@ -225,7 +420,11 @@ function BlogCategoriesContent() {
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-600">
               Active Topics
             </span>
-            <p className="text-2xl font-black text-zinc-900 mt-0.5">{categories.length}</p>
+            {isLoading ? (
+              <div className="h-7 w-10 bg-zinc-200 rounded-md mt-1 animate-pulse" />
+            ) : (
+              <p className="text-2xl font-black text-zinc-900 mt-0.5">{categories.length}</p>
+            )}
           </div>
         </div>
       </div>
@@ -252,63 +451,166 @@ function BlogCategoriesContent() {
         </div>
       </div>
 
-      {/* ── Category Cards Grid ── */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredCategories.map((cat) => {
-          const colorConfig = CATEGORY_COLOR_MAP[cat.color] || CATEGORY_COLOR_MAP.emerald;
-          const postCount = posts.filter((p) => p.categoryId === cat.id).length;
-
-          return (
+      {/* ── Category Cards Grid / Loading / Empty State ── */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {Array.from({ length: 6 }).map((_, n) => (
             <div
-              key={cat.id}
-              className="bg-white rounded-2xl p-5 border border-zinc-100 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
+              key={n}
+              className="bg-white rounded-2xl p-5 border border-zinc-100 shadow-xs space-y-4 animate-pulse"
             >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span
-                    className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md border ${colorConfig.bg} ${colorConfig.text} ${colorConfig.border}`}
-                  >
-                    {cat.name}
-                  </span>
-                  <span className="text-xs font-extrabold text-zinc-600 bg-zinc-100 px-2.5 py-0.5 rounded-full">
-                    {postCount} {postCount === 1 ? "article" : "articles"}
-                  </span>
-                </div>
-
-                <h3 className="text-sm font-extrabold text-zinc-900">{cat.name}</h3>
-                <code className="text-[11px] text-zinc-600 block mt-0.5 font-mono">
-                  /{cat.slug}
-                </code>
-                <p className="text-xs text-zinc-500 mt-2.5 leading-relaxed font-medium">
-                  {cat.description || "No description provided."}
-                </p>
+              <div className="flex items-center justify-between">
+                <div className="h-5 w-20 bg-zinc-200 rounded-md" />
+                <div className="h-5 w-16 bg-zinc-100 rounded-full" />
               </div>
-
-              <div className="pt-4 mt-4 border-t border-zinc-100 flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-zinc-600">
-                  Created {cat.createdAt}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => openEditModal(cat)}
-                    className="p-1.5 text-zinc-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                    title="Edit category"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => setDeletingCategory(cat)}
-                    className="p-1.5 text-zinc-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                    title="Delete category"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+              <div className="h-5 w-36 bg-zinc-200 rounded-md" />
+              <div className="h-3.5 w-24 bg-zinc-100 rounded-md" />
+              <div className="space-y-1.5 pt-1">
+                <div className="h-3 w-full bg-zinc-100 rounded-md" />
+                <div className="h-3 w-3/4 bg-zinc-100 rounded-md" />
+              </div>
+              <div className="pt-4 border-t border-zinc-100 flex items-center justify-between">
+                <div className="h-4 w-24 bg-zinc-100 rounded-md" />
+                <div className="h-6 w-16 bg-zinc-100 rounded-md" />
               </div>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      ) : filteredCategories.length === 0 ? (
+        categories.length === 0 ? (
+          /* Completely Empty Database State */
+          <div className="bg-white rounded-3xl p-8 sm:p-14 border border-zinc-100 shadow-xs flex flex-col items-center justify-center text-center max-w-2xl mx-auto">
+            <div className="w-20 h-20 rounded-3xl bg-[#FFF0F2] border border-[#B31046]/10 flex items-center justify-center text-[#B31046] mb-5 shadow-inner">
+              <Tag className="w-10 h-10" />
+            </div>
+            <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 bg-zinc-100 text-zinc-600 rounded-full mb-3">
+              Database Empty
+            </span>
+            <h2 className="text-xl sm:text-2xl font-black text-zinc-900 tracking-tight">
+              No Blog Categories in Database
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-500 mt-2 max-w-md leading-relaxed">
+              There are currently no categories in the database. Categories help parents discover and filter Benti Updates articles by topics such as Faith, Parenting, and Health.
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-center gap-3 mt-6 w-full sm:w-auto">
+              <button
+                onClick={openCreateModal}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-[#B31046] hover:bg-[#960d3a] text-white rounded-full text-xs font-bold transition-all shadow-md hover:shadow-lg cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create First Category</span>
+              </button>
+              <Link
+                href="/admin/benti-updates"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-full text-xs font-bold transition-all cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>View Benti Updates</span>
+              </Link>
+            </div>
+
+            {/* Quick Inspiration Pills */}
+            <div className="mt-8 pt-6 border-t border-zinc-100 w-full text-center">
+              <span className="text-xs font-bold text-zinc-700 block mb-3">
+                Suggested category ideas to create:
+              </span>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {["Faith & Devotions", "Positive Parenting", "Kids Health & Nutrition", "Bedtime Stories", "Fun Family Activities"].map(
+                  (idea) => (
+                    <button
+                      key={idea}
+                      type="button"
+                      onClick={() => {
+                        openCreateModal();
+                        setCatName(idea);
+                        setCatSlug(generateSlug(idea));
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-zinc-50 hover:bg-[#FFF0F2] hover:text-[#B31046] border border-zinc-200 text-xs font-semibold text-zinc-600 transition-colors cursor-pointer"
+                    >
+                      + {idea}
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Search Empty State */
+          <div className="bg-white rounded-2xl p-12 text-center border border-zinc-100 shadow-xs max-w-md mx-auto">
+            <div className="w-14 h-14 bg-zinc-100 text-zinc-400 rounded-2xl flex items-center justify-center mx-auto mb-3">
+              <Search className="w-7 h-7" />
+            </div>
+            <h3 className="text-base font-extrabold text-zinc-800">No categories found</h3>
+            <p className="text-xs text-zinc-500 mt-1">
+              No categories match &ldquo;{searchQuery}&rdquo;. Try another search term or clear the search.
+            </p>
+            <button
+              onClick={() => setSearchQuery("")}
+              className="mt-4 px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-full text-xs font-bold transition-all cursor-pointer"
+            >
+              Clear Search
+            </button>
+          </div>
+        )
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredCategories.map((cat) => {
+            const colorConfig = CATEGORY_COLOR_MAP[cat.color] || CATEGORY_COLOR_MAP.emerald;
+            const postCount = posts.filter((p) => p.categoryId === cat.id).length;
+
+            return (
+              <div
+                key={cat.id}
+                className="bg-white rounded-2xl p-5 border border-zinc-100 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span
+                      className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md border ${colorConfig.bg} ${colorConfig.text} ${colorConfig.border}`}
+                    >
+                      {cat.name}
+                    </span>
+                    <span className="text-xs font-extrabold text-zinc-600 bg-zinc-100 px-2.5 py-0.5 rounded-full">
+                      {postCount} {postCount === 1 ? "article" : "articles"}
+                    </span>
+                  </div>
+
+                  <h3 className="text-sm font-extrabold text-zinc-900">{cat.name}</h3>
+                  <code className="text-[11px] text-zinc-600 block mt-0.5 font-mono">
+                    /{cat.slug}
+                  </code>
+                  <p className="text-xs text-zinc-500 mt-2.5 leading-relaxed font-medium">
+                    {cat.description || "No description provided."}
+                  </p>
+                </div>
+
+                <div className="pt-4 mt-4 border-t border-zinc-100 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-zinc-600">
+                    Created {cat.createdAt}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => openEditModal(cat)}
+                      className="p-1.5 text-zinc-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                      title="Edit category"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setDeletingCategory(cat)}
+                      className="p-1.5 text-zinc-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                      title="Delete category"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* ── Modal: Create / Edit Category ── */}
       {isModalOpen && (
@@ -396,16 +698,25 @@ function BlogCategoriesContent() {
               <div className="pt-3 border-t border-zinc-100 flex items-center justify-end gap-2">
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={() => setIsModalOpen(false)}
-                  className="px-3.5 py-2 text-xs font-bold text-zinc-500 hover:bg-zinc-100 rounded-xl cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-bold text-zinc-500 hover:bg-zinc-100 rounded-xl cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#B31046] hover:bg-[#960d3a] text-white text-xs font-black shadow-xs cursor-pointer"
+                  disabled={isSaving}
+                  className="px-4 py-2 rounded-xl bg-[#B31046] hover:bg-[#960d3a] text-white text-xs font-black shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  {editingCategory ? "Save Category" : "Add Category"}
+                  {isSaving ? (
+                    <>
+                      <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <span>{editingCategory ? "Save Category" : "Add Category"}</span>
+                  )}
                 </button>
               </div>
             </form>
@@ -426,16 +737,25 @@ function BlogCategoriesContent() {
             </p>
             <div className="mt-5 flex items-center justify-center gap-2">
               <button
+                disabled={isDeleting}
                 onClick={() => setDeletingCategory(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
+                disabled={isDeleting}
                 onClick={handleDeleteConfirm}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-md shadow-rose-500/20 transition-all cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-md shadow-rose-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
               >
-                Delete
+                {isDeleting ? (
+                  <>
+                    <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <span>Delete</span>
+                )}
               </button>
             </div>
           </div>

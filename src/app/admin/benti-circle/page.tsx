@@ -428,6 +428,15 @@ function BentiCircleContent() {
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
+          {/* Quick link to Forum Moderation */}
+          <Link
+            href="/admin/forum-moderation"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#B31046] hover:bg-[#960d3a] text-white text-xs font-extrabold transition-all shadow-sm shadow-[#B31046]/20"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            <span>Forum Moderation</span>
+          </Link>
+
           {/* Quick link to Circle Categories */}
           <Link
             href="/admin/circle-categories"
