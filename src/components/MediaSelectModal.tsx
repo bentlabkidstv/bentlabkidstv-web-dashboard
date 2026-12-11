@@ -86,10 +86,15 @@ async function uploadFileWithProgress(
 ) {
   const xhr = new XMLHttpRequest();
   
-  const fallbackApiUrl = process.env.NEXT_PUBLIC_API_URL || "https://bentlabkids-api-bxzh.onrender.com";
-  const url = typeof window !== "undefined" && window.location.origin
-    ? `${window.location.origin}/api/v1/admin/upload`
-    : `${fallbackApiUrl}/api/v1/admin/upload`;
+  const apiBase = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+  const isVideo = file.type.startsWith("video/");
+  // Bypass the Next.js rewrite proxy for large video uploads when NEXT_PUBLIC_API_URL is configured
+  const url =
+    isVideo && apiBase
+      ? `${apiBase}/api/v1/admin/upload`
+      : typeof window !== "undefined" && window.location.origin
+      ? `${window.location.origin}/api/v1/admin/upload`
+      : "/api/v1/admin/upload";
 
   xhr.open("POST", url, true);
   xhr.withCredentials = true;
@@ -124,7 +129,10 @@ async function uploadFileWithProgress(
       }
       onComplete(resBody);
     } else {
-      let msg = `Upload failed with status ${xhr.status}`;
+      let msg =
+        xhr.status === 502 || xhr.status === 504
+          ? `Server timed out or hit its memory limit (status ${xhr.status}). For large videos, try compressing under 150 MB or using direct Bunny.net upload.`
+          : `Upload failed with status ${xhr.status}`;
       try {
         const body = JSON.parse(xhr.responseText);
         msg = body?.message || body?.error || msg;

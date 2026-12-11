@@ -5,7 +5,8 @@ const nextConfig: NextConfig = {
     proxyClientMaxBodySize: "500mb",
   },
   async rewrites() {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "https://bentlabkids-api-bxzh.onrender.com";
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
+    if (!apiUrl) return [];
     return [
       {
         source: "/api/:path*",
